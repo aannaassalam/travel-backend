@@ -127,7 +127,7 @@ export const LOCKOUT_POLICY = {
 /**
  * The panel's words for codes it shows in a table column — here only so that a
  * list ordered by such a column runs in the order those words read
- * ("Awaiting confirmation" before "Cancelled"), not in the order of the codes
+ * ("Awaiting payment" before "Cancelled"), not in the order of the codes
  * underneath. They are the panel's to choose (admin/lib/functions/labels.lib.ts
  * and admin/pages/audit-log.tsx): change them there and here together. A code
  * with no words here is ordered as the panel prints it, spelled out.
@@ -135,7 +135,7 @@ export const LOCKOUT_POLICY = {
 export const PANEL_WORDS = {
    orderStatus: {
       DRAFT: 'Draft',
-      SUBMITTED: 'Awaiting confirmation',
+      SUBMITTED: 'Awaiting payment',
       CONFIRMED: 'Confirmed',
       COMPLETED: 'Completed',
       CANCELLED: 'Cancelled',

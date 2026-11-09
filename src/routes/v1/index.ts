@@ -3,6 +3,8 @@ import catalogueRouter from './catalogueRouter';
 import driverRouter from './driverRouter';
 import reviewRouter from './reviewRouter';
 import transferRouter from './transferRouter';
+import visaRouter from './visaRouter';
+import dutyFreeRouter from './dutyFreeRouter';
 
 const router = express.Router();
 
@@ -16,5 +18,9 @@ router.use('/', reviewRouter);
 // and the driver portal's /api/v1/driver/*.
 router.use('/', transferRouter);
 router.use('/', driverRouter);
+// E-Visa: /api/v1/visa/catalogue and the signed-in /api/v1/me/visa-applications.
+router.use('/', visaRouter);
+// Duty Free: /api/v1/duty-free/categories, /products and /points.
+router.use('/', dutyFreeRouter);
 
 export default router;

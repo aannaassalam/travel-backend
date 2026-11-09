@@ -34,6 +34,8 @@ import { storage } from '../../services/storage'
 import { cancelRideOfOrder } from '../../services/transfers/rideLifecycle'
 import { releaseVehiclesOf, sellVehiclesOf } from '../../services/vehicleSale.service'
 import { Parking } from '../../model/vehicleSaleModel'
+import { DutyFreeShop } from '../../model/dutyFreeModel'
+import { resolveLocalized } from '../../model/shared.schema'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
@@ -54,28 +56,11 @@ const searchRx = (value: string) =>
    new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
 
 /**
- * §6.1: queues, not one list. Default landing is "Needs action" — the
- * administrator opens this to find what is on fire, not to browse an archive.
+ * §6.1: queues, not one list. Default landing is "Cash pending", the first
+ * stage of the workflow. There is no "Needs action" queue (2026-11-09): with
+ * cash only it repeated "Pending document".
  */
 const QUEUE_FILTERS: Record<string, () => Record<string, any>> = {
-   'needs-action': () => ({
-      $or: [
-         // Paid but no documents issued — a cancelled one too: money came in for
-         // it, so the office rebooks or refunds. A meal or a ride has none to issue.
-         { ...pendingDocumentFilter(), status: { $ne: ORDER_STATUS.COMPLETED } },
-         { paymentStatus: PAYMENT_STATUS.FAILED },
-         { paymentStatus: PAYMENT_STATUS.REVERSED },
-         // A payment that may have been made and is not confirmed (the same
-         // test as `paymentAwaited`): the customer came back from MaxiCash's
-         // "paid" address, or MaxiCash said something this server could not
-         // read. Someone should look at the MaxiCash account.
-         { paymentStatus: PAYMENT_STATUS.PENDING, 'payment.returnOutcome': 'SUCCESS' },
-         {
-            paymentStatus: PAYMENT_STATUS.PENDING,
-            'payment.lastNotification': { $exists: true },
-         },
-      ],
-   }),
    'cash-pending': () => ({
       paymentMethod: 'CASH',
       paymentStatus: { $in: [PAYMENT_STATUS.UNPAID, PAYMENT_STATUS.PENDING] },
@@ -99,7 +84,7 @@ const QUEUE_FILTERS: Record<string, () => Record<string, any>> = {
 
 export const listOrders = catchAsync(
    async (req: Request, res: Response, next: NextFunction) => {
-      const queue = String(req.query.queue || 'needs-action')
+      const queue = String(req.query.queue || 'cash-pending')
       const build = QUEUE_FILTERS[queue]
       if (!build) return next(new AppError(`Unknown queue: ${queue}`, 400))
 
@@ -131,7 +116,7 @@ export const listOrders = catchAsync(
                { customer: { $in: customers.map((c) => c._id) } },
             ],
          }
-         // The queue's own $or (needs-action) must stay in force as well.
+         // The queue's own $or (pending completion) must stay in force as well.
          if (filter.$or) {
             filter.$and = [{ $or: filter.$or }, search]
             delete filter.$or
@@ -209,12 +194,13 @@ export const getOrder = catchAsync(
  * travel agency) — with the details to reach them, keyed by the line's
  * `listingId`. So whoever is on duty can call the supplier from the booking.
  */
-const suppliersOf = async (items: { listingId?: unknown }[]) => {
+export const suppliersOf = async (items: { listingId?: unknown }[]) => {
    const ids = items.map((i) => i.listingId).filter(Boolean)
-   const [hotels, listings, parkings] = await Promise.all([
+   const [hotels, listings, parkings, shops] = await Promise.all([
       Hotel.find({ _id: { $in: ids } }).select('supplier').populate('supplier').lean(),
       Listing.find({ _id: { $in: ids } }).select('supplier').populate('supplier').lean(),
       Parking.find({ _id: { $in: ids } }).select('supplier').populate('supplier').lean(),
+      DutyFreeShop.find({ _id: { $in: ids } }).select('name phone address city').lean(),
    ])
    const out = new Map<string, SupplierContact>()
    for (const r of [...hotels, ...listings, ...parkings] as any[]) {
@@ -227,6 +213,15 @@ const suppliersOf = async (items: { listingId?: unknown }[]) => {
          email: s.email || undefined,
          contactName: s.contactName || undefined,
          address: s.address || undefined,
+      })
+   }
+   // A Duty Free line's supplier is its shop: where the office collects it.
+   for (const s of shops as any[]) {
+      out.set(String(s._id), {
+         id: String(s._id),
+         name: resolveLocalized(s.name),
+         phone: s.phone || undefined,
+         address: [s.address, s.city].filter(Boolean).join(', ') || undefined,
       })
    }
    return out
@@ -267,13 +262,6 @@ export const transitionOrder = catchAsync(
       }
 
       const before = order.toObject()
-
-      if (to === ORDER_STATUS.CONFIRMED) {
-         // Rooms and seats are not counted (the hotel or the agency confirms),
-         // so there is no allotment to re-check here; cars and activities had
-         // theirs taken when the booking was made.
-         order.confirmedAt = new Date()
-      }
 
       if (to === ORDER_STATUS.CANCELLED) {
          const code = req.body.cancellationReason
@@ -365,9 +353,6 @@ export const transitionOrder = catchAsync(
          // A transfer booking's ride goes with it (a ride holds no stock). Awaited
          // so the page's next read sees it cancelled; it never throws.
          await cancelRideOfOrder(order._id, order.cancellationReason!, 'OFFICE', reason)
-      }
-      if (to === ORDER_STATUS.CONFIRMED) {
-         void notifyOrder(NOTIFICATION_EVENTS.ORDER_CONFIRMED, order._id, { office: 'CONFIRMED' })
       }
       // One of the few customer texts left (2026-10-26), and the office's last e-mail.
       if (to === ORDER_STATUS.COMPLETED) {

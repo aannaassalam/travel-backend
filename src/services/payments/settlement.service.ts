@@ -176,7 +176,8 @@ export const settle = (
       void notifyOrder(
          NOTIFICATION_EVENTS.PAYMENT_RECEIVED,
          order._id,
-         filedForCash ? { office: 'PAID' } : { sms: true, office: 'NEW_PAID' }
+         // No text for a payment (2026-11-09): one SMS only, at completion.
+         filedForCash ? { office: 'PAID' } : { office: 'NEW_PAID' }
       )
    })
 

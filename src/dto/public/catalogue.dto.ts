@@ -11,6 +11,7 @@ import {
    PromoSlot,
    promoSlotsOf,
    promotionPercent,
+   tripScopeOf,
 } from '../../model/listingModel'
 import { IMenuItem, IRestaurant } from '../../model/restaurantModel'
 import { baseAmount, geoPoint, Money, publicFee, tagTranslationsOf, toLocalized } from '../../model/shared.schema'
@@ -42,7 +43,7 @@ const shown = (p: ReturnType<typeof livePromotion>) =>
            endsAt: p.endsAt?.toISOString(),
         }
       : undefined
-const promotionOf = (x: Parameters<typeof livePromotion>[0]) => shown(livePromotion(x))
+export const promotionOf = (x: Parameters<typeof livePromotion>[0]) => shown(livePromotion(x))
 
 /** The promotion on one of a listing's prices: a car rate, a child or baby fare. */
 const slotPromotion = (l: IListing, match: (s: PromoSlot) => boolean) => {
@@ -81,6 +82,8 @@ const reviewCountOf = (d: Reviewed) => d.reviewStats?.count || undefined
 const listingFields: FieldMap<IListing> = {
    id: (l) => l._id.toString(),
    vertical: (l) => l.vertical,
+   /** A bus or flight: NATIONAL or INTERNATIONAL (the booking then asks for the visa confirmation). Absent otherwise. */
+   tripScope: (l) => tripScopeOf(l),
    /** Localised: the client picks a locale, the API does not decide for it. */
    title: (l) => localized(l.title),
    slug: (l) => l.slug,

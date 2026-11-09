@@ -19,6 +19,7 @@ import {
    deleteDoc,
    createDoc,
    deactivateDoc,
+   listStatusFilter,
    paginate,
    sortBy,
    translatedCount,
@@ -101,9 +102,7 @@ const searchRx = (value: string) =>
 
 export const listHotels = catchAsync(async (req: Request, res: Response) => {
    const { status, city, q } = req.query
-   const filter: Record<string, any> = {}
-   // Archived listings stay in the database forever but are out of the way.
-   filter.status = status ? status : { $ne: LISTING_STATUS.ARCHIVED }
+   const filter: Record<string, any> = listStatusFilter(status)
    if (city) filter.city = city
    // Search every locale, not just the default one — plus city and slug.
    const term = searchTerm(q)

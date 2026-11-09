@@ -131,7 +131,8 @@ export const startPayment = catchAsync(
             })
          }
          await order.save()
-         if (converted) void notifyOrder(NOTIFICATION_EVENTS.ORDER_CONFIRMED, order._id, { sms: true, office: 'NEW' })
+         // No text here (2026-11-09): one SMS only, at completion.
+         if (converted) void notifyOrder(NOTIFICATION_EVENTS.ORDER_CONFIRMED, order._id, { office: 'NEW' })
          return sendResponse(res, 200, 'Settle offline', {
             status: 'OFFLINE',
             rail: order.paymentRail,

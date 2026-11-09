@@ -10,6 +10,8 @@ import {
    listingTags,
    PROMO_FIELDS,
    promoSlotsOf,
+   TRIP_SCOPES,
+   tripScopeOf,
 } from '../../model/listingModel'
 import { Location, ServicedRoute } from '../../model/locationModel'
 import { Supplier } from '../../model/supplierModel'
@@ -35,6 +37,7 @@ import {
    deleteDoc,
    createDoc,
    deactivateDoc,
+   listStatusFilter,
    paginate,
    sortBy,
    translatedCount,
@@ -91,6 +94,8 @@ const listingFields: FieldMap<IListing> = {
    // The id, whether or not the record was read with its supplier alongside.
    supplier: (l) => ((l.supplier as any)?._id ?? l.supplier)?.toString(),
    supplierName: (l) => (l.supplier as any)?.name,
+   // A bus or flight: NATIONAL or INTERNATIONAL (an old record reads as national). Absent otherwise.
+   tripScope: (l) => tripScopeOf(l),
    // Admin surface only — §2.1's canonical example of what must never leak.
    costPrice: (l) => l.costPrice,
    sellPrice: (l) => l.sellPrice,
@@ -163,9 +168,8 @@ const searchRx = (value: string) =>
 
 export const listListings = catchAsync(async (req: Request, res: Response) => {
    const { vertical, status, city, q } = req.query
-   const filter: Record<string, any> = {}
+   const filter: Record<string, any> = listStatusFilter(status)
    if (vertical) filter.vertical = vertical
-   filter.status = status ? status : { $ne: LISTING_STATUS.ARCHIVED }
    if (city) filter.city = city
    // Search every locale — an English-speaking admin should still find a
    // listing whose French title is the only one filled in — plus the fields
@@ -304,6 +308,12 @@ const routeAndSupplier = async (
 ) => {
    const supplier = await supplierRef(body.supplier)
    if (supplier !== undefined) patch.supplier = supplier
+   // A route's trip, national (blank) or international; no other service has one, so it is not kept there.
+   if (isScheduledRoute(vertical) && body.tripScope !== undefined) {
+      const scope = body.tripScope === null || body.tripScope === '' ? 'NATIONAL' : body.tripScope
+      if (!TRIP_SCOPES.includes(scope)) throw new AppError('The trip must be NATIONAL or INTERNATIONAL', 400)
+      patch.tripScope = scope
+   }
    for (const key of FARES) {
       if (body[key] !== undefined) patch[key] = parseMoney(body[key])
    }
@@ -377,6 +387,9 @@ export const createListing = catchAsync(
       }
       if (vertical === VERTICALS.VEHICLE_SALE) {
          return next(new AppError('Vehicles for sale are not listings: use /vehicle-sales', 400))
+      }
+      if (vertical === VERTICALS.DUTY_FREE) {
+         return next(new AppError('Duty Free products are not listings: use /duty-free', 400))
       }
       const cityProblem = await checkCity(city, vertical)
       if (cityProblem) return next(cityProblem)

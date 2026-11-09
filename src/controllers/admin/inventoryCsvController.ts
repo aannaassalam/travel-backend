@@ -85,6 +85,8 @@ interface Column {
    path: string
    required?: boolean
    options?: readonly string[]
+   /** A fixed choice: other words read as one of `options` (a French spelling). */
+   aliases?: Record<string, string>
    /** Numbers: the bounds. Text: `max` is the length it is cut to. */
    min?: number
    max?: number
@@ -178,6 +180,11 @@ const PRICES: Column[] = [
       'What the customer pays for one, in francs. Cannot be below the cost price. USD and EUR prices are worked out from the exchange rates in Settings.',
       { required: true, min: 0.01 }),
 ]
+
+/** A bus or flight route's trip. Blank is national; an international one asks the customer to confirm a visa. */
+export const TRIP_SCOPE = col('trip_scope', 'Trip', 'enum', 'tripScope', 'NATIONAL',
+   'NATIONAL or INTERNATIONAL (nationale / internationale also read). Blank is national. An international trip asks the customer to confirm they hold a visa.',
+   { options: ['NATIONAL', 'INTERNATIONAL'], aliases: { NATIONALE: 'NATIONAL', INTERNATIONALE: 'INTERNATIONAL' } })
 
 /** A bus or flight route's three fares: adult (12+), child (2–12), baby (under 2). */
 const FARES: Column[] = [
@@ -449,6 +456,7 @@ const GROUPS: Record<string, GroupSpec> = {
             'Direct flight, one checked bag included.'
          ),
          AGENCY('Congo Airways'),
+         TRIP_SCOPE,
          col('timetable', 'Weekly timetable', 'weekly', 'attributes.weeklyTimes',
             'Mon 08:00 | Wed 08:00 | Fri 15:45',
             'Each flight of the week as a day and a time, separated by a | bar. Days: Mon Tue Wed Thu Fri Sat Sun (or Lun Mar Mer Jeu Ven Sam Dim).',
@@ -480,6 +488,7 @@ const GROUPS: Record<string, GroupSpec> = {
          ...ROUTE_ENDS,
          ...described('Départ quotidien, car climatisé.', 'Daily departure, air-conditioned coach.'),
          AGENCY('Transco'),
+         TRIP_SCOPE,
          col('departure_times', 'Departure times', 'times', 'attributes.dailyTimes',
             '06:30 | 10:00 | 14:00',
             'The times it leaves, every day, separated by a | bar. The customer picks the date and one of these.',
@@ -844,7 +853,8 @@ export const readCell = (
                .slice(0, 40),
          }
       case 'enum': {
-         const want = raw.toUpperCase().replace(/[\s-]+/g, '_')
+         const typed = raw.toUpperCase().replace(/[\s-]+/g, '_')
+         const want = c.aliases?.[typed] ?? typed
          return c.options!.includes(want)
             ? { value: want }
             : { error: `Must be one of: ${c.options!.join(', ')}` }

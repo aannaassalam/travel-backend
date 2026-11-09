@@ -37,7 +37,11 @@ import {
 import { getSiteContact } from '../controllers/public/siteController'
 import * as settingsModel from '../model/settingsModel'
 import { presentOrder } from '../dto/public/order.dto'
+import { presentDutyFreeCategories, presentDutyFreePoints, presentDutyFreeProducts } from '../dto/public/dutyFree.dto'
+import { presentMapItems } from '../dto/public/map.dto'
 import { presentOwnReview, presentReviews } from '../dto/public/review.dto'
+import { presentPublicApplication } from '../dto/public/visa.dto'
+import { presentVisaApplication } from '../dto/admin/visa.dto'
 import { presentDriverRide, presentPublicCategory, presentPublicRide } from '../dto/public/transfer.dto'
 import { authorNameOf } from '../services/reviews.service'
 import { asClient } from '../utils/clientContent'
@@ -472,6 +476,63 @@ check('presentReviews never names the customer behind a review', () => {
    assert.strictEqual(authorNameOf('Aline', ''), 'Aline')
 })
 
+/** An E-Visa application stuffed with what neither surface may show raw. */
+const poisonedVisa = () =>
+   poisoned({
+      reference: 'EV-2611-AB12',
+      status: 'INFO_REQUESTED',
+      paymentStatus: 'UNPAID',
+      customer: { _id: 'c0ffeec0ffeec0ffeec0ffee', phone: '+243810000042', email: 'leak@example.com', password: 'LEAKED-HASH' },
+      contactName: 'Aline K',
+      phone: '+243810000042',
+      firstName: 'Aline',
+      lastName: 'Kabila',
+      passportNumber: 'OP1234567',
+      idempotencyKey: 'LEAKED-KEY',
+      consent: { textShown: 'Our service fee…', ip: '10.0.0.LEAKED', userAgent: 'LEAKED' },
+      fee: 100_000,
+      chargedCurrency: 'USD',
+      chargedTotal: 3_509,
+      documents: [{ _id: 'd1', kind: 'PASSPORT', fileName: 'passport.pdf', storageKey: 'private/visas/LEAKED/p.pdf', uploadedBy: 'CUSTOMER' }],
+      infoRequest: { message: 'Send a statement', at: new Date(), by: 'LEAKED@office' },
+      cancellation: { reasonCode: 'OTHER', note: 'LEAKED note', by: 'LEAKED@office' },
+      timeline: [{ at: new Date(), event: 'NOTE_ADDED', detail: 'LEAKED', actorEmail: 'LEAKED@office' }],
+   })
+
+check('presentPublicApplication: the passport masked, no storage key, nothing of the office', () => {
+   const out: any = presentPublicApplication(poisonedVisa())
+   assertNoFields('presentPublicApplication', out, [
+      ...NEVER_ANYWHERE,
+      ...NEVER_PUBLIC,
+      'passportNumber',
+      'customer',
+      'idempotencyKey',
+      'consent',
+   ])
+   const json = JSON.stringify(out)
+   assert.ok(!json.includes('OP1234567'), 'the passport number reached the public application')
+   assert.ok(!json.includes('storageKey') && !json.includes('private/visas'), 'a storage key reached the public application')
+   assert.ok(!json.includes('c0ffee') && !json.includes('leak@example.com'), 'the customer record reached the public application')
+   assert.strictEqual(out.traveller.passportNumberMasked, '•••••4567', 'lost the masked number')
+   assert.deepStrictEqual(out.timeline, [], 'an office entry reached the customer timeline')
+})
+
+check('presentVisaApplication (admin): the passport masked, no storage key, no customer secrets', () => {
+   // The office's own notes and actors are its to read, so no canary sweep here: the secrets by name.
+   const out: any = presentVisaApplication(poisonedVisa())
+   const keys = Object.keys(out)
+   for (const f of [...NEVER_ANYWHERE, 'passportNumber', 'idempotencyKey']) assert.ok(!keys.includes(f), `exposed "${f}"`)
+   const json = JSON.stringify(out)
+   for (const v of ['OP1234567', 'LEAKED-HASH', 'LEAKED-KEY', 'LEAKED-SECRET', '"password"']) {
+      assert.ok(!json.includes(v), `the admin application carries ${v}`)
+   }
+   assert.ok(!json.includes('storageKey') && !json.includes('private/visas'), 'a storage key reached the admin application')
+   assert.strictEqual(out.customer.phone, '+243810000042', 'lost the customer phone')
+   // And an application's diff in the audit log.
+   const { __testRedact } = require('../services/auditLog.service')
+   assert.ok(!JSON.stringify(__testRedact({ passportNumber: 'OP1234567' })).includes('OP1234567'), 'a passport number reached the audit diff')
+})
+
 console.log('\nTexts per language and translated words (2026-10-31)')
 /** A stored list of translations: one for a listed word, one for a word since removed, internals alongside. */
 const storedTags = (word: string) => [
@@ -644,6 +705,60 @@ check('audit diffs redact decrypted passport numbers', () => {
       `passport number reached the audit diff: ${out}`
    )
    assert.ok(out.includes('Jean'), 'redaction removed a non-sensitive field')
+})
+
+check('Duty Free products, categories and points never carry a cost, the shop’s contact or a raw promotion', () => {
+   const shop = poisoned({ _id: 's1', name: { fr: 'Cave' }, slug: 'cave', city: 'Kinshasa', phone: 'LEAKED', address: 'LEAKED', processingFee: { CDF: 3_000 }, createdBy: 'LEAKED-ADMIN' })
+   const [product]: any[] = presentDutyFreeProducts([
+      poisoned({
+         name: { fr: 'Whisky' },
+         sellPrice: { CDF: 171_000 },
+         costPrice: { CDF: 120_000 },
+         promoCompareAtPrice: { CDF: 190_000 },
+         promoEndsAt: new Date('2099-01-01T00:00:00Z'),
+         images: ['/img/a.svg'],
+         shop,
+      }),
+   ])
+   const [category]: any[] = presentDutyFreeCategories([poisoned({ name: { fr: 'Alcools' }, slug: 'alcools', productCount: 3 })])
+   const [point]: any[] = presentDutyFreePoints([poisoned({ name: { fr: 'Aéroport' }, kind: 'AIRPORT', address: 'LEAKED', fee: { CDF: 15_000 } })])
+   for (const [label, out] of [['product', product], ['category', category], ['point', point]] as const) {
+      assertNoFields(`duty free ${label}`, out, [...NEVER_ANYWHERE, ...NEVER_PUBLIC, ...RAW_PROMOTION, 'createdBy', 'status'])
+      assert.ok(!/120000|LEAKED/.test(JSON.stringify(out)), `duty free ${label} leaked — ${JSON.stringify(out)}`)
+   }
+   assertNoFields('duty free product shop', product.shop, [...NEVER_PUBLIC, 'phone', 'address', 'status'])
+   assert.strictEqual(product.shop.processingFee.CDF, 3_000, 'lost the shop fee')
+   assert.strictEqual(product.promotion.discountPercent, 10, 'lost the promotion')
+   assert.strictEqual(point.address, undefined, 'only the office shows its address')
+   assert.strictEqual(point.needsAddress, true)
+})
+
+check('presentMapItems: a name, a pin and a photo, never a price, cost, supplier or contact', () => {
+   const place = (extra: Record<string, any>) =>
+      poisoned({
+         name: { fr: 'Hôtel' },
+         slug: 'hotel',
+         geo: { lat: -4.3, lng: 15.3 },
+         images: ['/img/a.webp'],
+         address: 'Gombe',
+         phone: 'LEAKED',
+         sellPrice: { CDF: 99_000 },
+         promoCompareAtPrice: { CDF: 120_000 },
+         vin: 'LEAKED',
+         status: 'PUBLISHED',
+         createdBy: 'LEAKED-ADMIN',
+         ...extra,
+      })
+   const out: any[] = presentMapItems([
+      { kind: 'HOTEL', doc: place({}) },
+      { kind: 'PARKING', doc: place({}), vehicleCount: 2 },
+      { kind: 'PROPERTY', doc: place({ name: undefined, title: { fr: 'Villa' } }) },
+   ])
+   assert.strictEqual(out.length, 3)
+   for (const item of out) {
+      assertNoFields('presentMapItems', item, [...NEVER_ANYWHERE, ...NEVER_PUBLIC, ...RAW_PROMOTION, 'sellPrice', 'phone', 'status', 'createdBy', 'vin', 'geo'])
+      assert.ok(!/99000|120000|LEAKED/.test(JSON.stringify(item)), `presentMapItems leaked — ${JSON.stringify(item)}`)
+   }
 })
 
 console.log('\nSurface separation (§14.3 rule 2)')

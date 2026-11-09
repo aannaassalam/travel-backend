@@ -77,7 +77,8 @@ export interface ISettings extends Document {
    /** §12 inventory rules. */
    holdTtlOnlineMinutes: number
    holdTtlCashHours: number
-   maxConcurrentCashHolds: number
+   // maxConcurrentCashHolds and maintenanceMode went 2026-11-09: nothing acted
+   // on them. A stored document that still has them reads the same.
    /** §14.4: PII exports capped per period; raising the cap itself alerts. */
    customerExportRowCap: number
    /**
@@ -90,7 +91,8 @@ export interface ISettings extends Document {
    enquirySlaHours: number
    /** §14.5: purge passport data this many days after travel. */
    passportRetentionDays: number
-   maintenanceMode: boolean
+   /** E-Visa: delete an application's uploaded files this many days after it is completed or cancelled. */
+   visaDocumentRetentionDays: number
    /**
     * Transfers. Where a security alert from a ride is texted (E.164); blank
     * means the primary office's phone. The detour factor turns a straight line
@@ -121,12 +123,11 @@ const settingsSchema = new Schema<ISettings>(
       priceChangeGuardPercent: { type: Number, default: 40, required: true, min: 0, max: 100 },
       holdTtlOnlineMinutes: { type: Number, default: 20, required: true, min: 1, max: 1440 },
       holdTtlCashHours: { type: Number, default: 48, required: true, min: 1, max: 720 },
-      maxConcurrentCashHolds: { type: Number, default: 3, required: true, min: 1, max: 50 },
       customerExportRowCap: { type: Number, default: 5000, required: true, min: 1, max: 100000 },
       atRiskWindowDays: { type: Number, default: 7, required: true, min: 1, max: 365 },
       enquirySlaHours: { type: Number, default: 4, required: true, min: 1, max: 720 },
       passportRetentionDays: { type: Number, default: 90, required: true, min: 1, max: 3650 },
-      maintenanceMode: { type: Boolean, default: false },
+      visaDocumentRetentionDays: { type: Number, default: 90, required: true, min: 1, max: 3650 },
       transferAlertPhone: { type: String, default: '', trim: true, maxlength: 20 },
       transferDetourFactor: { type: Number, default: 1.3, required: true, min: 1, max: 3 },
    },

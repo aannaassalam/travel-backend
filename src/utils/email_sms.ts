@@ -1,4 +1,3 @@
-import msg91 from 'msg91'
 import nodemailer from 'nodemailer'
 import AppError from './appError'
 
@@ -88,25 +87,5 @@ export const sendEmail = async (options: EmailOptions): Promise<void> => {
               : err.message || String(err)
       console.error(`Email to ${options.email} failed: ${hint}`)
       throw new AppError(`Email could not be sent: ${hint}`, 500)
-   }
-}
-
-// Function to send SMS using msg91
-msg91.initialize({ authKey: process.env.MSG91_AUTH_KEY });
-// send otp through msg91 using templeId, mobile number
-// otp will be send in the {#var#}
-export const sendSMS = async (mobileNumber: string, templateId: string, otp?: string): Promise<any> => {
-   try {
-      if (!mobileNumber || !templateId) {
-         return
-      }
-      // console.log("otp", otp)
-
-
-      const sms = msg91.getSMS();
-      sms.send(templateId, { 'mobile': `${+91}${mobileNumber}`, 'var': otp })
-   } catch (error) {
-      console.error('Error sending OTP:', error)
-      return
    }
 }

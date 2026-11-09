@@ -34,6 +34,8 @@ import {
 import authRouter from './authRouter'
 import { mountTransferRoutes } from './transferRoutes'
 import { mountVehicleSaleRoutes } from './vehicleSaleRoutes'
+import { mountVisaRoutes } from './visaRoutes'
+import { mountDutyFreeRoutes } from './dutyFreeRoutes'
 
 /**
  * §2.1: /admin/v1 is a distinct API surface from /api/v1. It shares services
@@ -364,6 +366,12 @@ mountTransferRoutes(router)
 
 // --- Vehicles for sale: the lists, parkings and vehicles (inventory:*) -------
 mountVehicleSaleRoutes(router)
+
+// --- E-Visa: countries and lists (inventory:*), applications (orders:*) -----
+mountVisaRoutes(router)
+
+// --- Duty Free: categories, delivery points, shops and products (inventory:*) -
+mountDutyFreeRoutes(router)
 
 // Must stay above any future /audit-logs/:id.
 router.get('/audit-logs/summary', requirePermission('audit:read'), auditLogSummary)

@@ -25,6 +25,7 @@ import { askMaxicash } from './payments/settlement.service'
 import { cancelRideOfOrder } from './transfers/rideLifecycle'
 import { rideDriven } from './transfers/rideLookup'
 import { releaseVehiclesOf } from './vehicleSale.service'
+import { purgeVisaDocuments } from './visa.service'
 
 /** How long before a cash deadline the customer gets chased. */
 const REMINDER_WINDOW_MS = 12 * 60 * 60 * 1000
@@ -596,6 +597,12 @@ export const startScheduledJobs = () => {
          await reconcileInventoryDrift()
       } catch (e: any) {
          console.error('Scheduled job (nightly) failed:', e.message)
+      }
+      // E-Visa files, a while after the application closes; on its own so a failure above cannot keep them.
+      try {
+         await purgeVisaDocuments()
+      } catch (e: any) {
+         console.error('Scheduled job (visa files) failed:', e.message)
       }
    })
 

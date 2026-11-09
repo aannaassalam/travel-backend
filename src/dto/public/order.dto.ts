@@ -97,6 +97,8 @@ const deliveryFields: FieldMap<any> = {
    feeCharged: (d) => d.feeCharged,
    etaMinutes: (d) => d.etaMinutes,
    notes: (d) => d.notes,
+   // Duty Free: OFFICE is collected and paid at the office, not delivered.
+   pointKind: (d) => d.pointKind,
 }
 
 /** Where a vehicle for sale is collected: the parking as the customer was told it (the line's listingId is the same parking). */

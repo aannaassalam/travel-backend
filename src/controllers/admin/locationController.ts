@@ -7,9 +7,10 @@ import { Hotel } from '../../model/hotelModel'
 import { Listing } from '../../model/listingModel'
 import { Location, ServicedRoute } from '../../model/locationModel'
 import { Restaurant } from '../../model/restaurantModel'
+import { DutyFreePoint, DutyFreeShop } from '../../model/dutyFreeModel'
+import { TransferPlace } from '../../model/transferPlaceModel'
 import { Ride, RIDE_STATUS } from '../../model/rideModel'
 import { geoPoint, parseGeo } from '../../model/shared.schema'
-import { TransferPlace } from '../../model/transferPlaceModel'
 import { Vehicle } from '../../model/vehicleModel'
 import { recordAudit } from '../../services/auditLog.service'
 import AppError from '../../utils/appError'
@@ -263,6 +264,12 @@ export const updateLocation = catchAsync(
             { 'attributes.destination': old },
             { $set: { 'attributes.destination': location.name }, $inc: { __v: 1 } }
          )
+         // Duty Free shops and delivery points name their town the same way.
+         const [dutyFreeShops, dutyFreePoints] = await Promise.all(
+            [DutyFreeShop, DutyFreePoint].map((model: any) =>
+               model.updateMany({ city: old }, { $set: { city: location.name }, $inc: { __v: 1 } })
+            )
+         )
          moved = {
             hotels: hotels.modifiedCount,
             restaurants: restaurants.modifiedCount,
@@ -271,8 +278,10 @@ export const updateLocation = catchAsync(
             routeDestinations: destinations.modifiedCount,
             vehicles: vehicles.modifiedCount,
             drivers: drivers.modifiedCount,
-            places: places.modifiedCount,
             openRides: rides.modifiedCount,
+            places: places.modifiedCount,
+            dutyFreeShops: dutyFreeShops.modifiedCount,
+            dutyFreePoints: dutyFreePoints.modifiedCount,
          }
       }
 

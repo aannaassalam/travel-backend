@@ -5,6 +5,7 @@ import { Hotel, RoomType } from '../../model/hotelModel'
 import { MenuItem, Restaurant } from '../../model/restaurantModel'
 import { baseAmount, geoPoint, Money, toLocalized } from '../../model/shared.schema'
 import { Parking, SaleVehicle, VEHICLE_AVAILABILITY } from '../../model/vehicleSaleModel'
+import { DutyFreeProduct, DutyFreeShop } from '../../model/dutyFreeModel'
 import { vehicleLabel } from '../vehicleSale.service'
 import { currentRates, inAllCurrencies } from '../fx.service'
 import { nightsBetween } from './inventory.service'
@@ -81,6 +82,8 @@ export interface PricedItem {
    /** The item's processing fee, whole francs, and which item it is: paid once per order (`priceProcessingFee`). */
    processingFee?: number
    feeItem?: string
+   /** A bus or flight: NATIONAL or INTERNATIONAL, as the route was sold (an international one needs the visa confirmation). */
+   tripScope?: string
 }
 
 /** An item's processing fee and the item it belongs to, so two lines of one item pay it once. */
@@ -195,6 +198,8 @@ const priceRouteItem = (listing: any, item: RequestedItem): PricedItem => {
       baggage,
       origin: listing.city,
       destination: attrs.destination,
+      // A record from before the field reads as national.
+      tripScope: listing.tripScope ?? 'NATIONAL',
       ...feeOf(listing),
    }
 }
@@ -409,10 +414,42 @@ export const priceSaleVehicle = async (item: RequestedItem): Promise<PricedItem>
    }
 }
 
+/**
+ * A Duty Free product: published and in stock, at a published shop — the
+ * sell price, as a dish's (a promotion is display only). The line names the
+ * shop, the product in the dish's slot; the fee is the shop's, so an order
+ * pays it once per shop whatever it holds of that shop.
+ */
+export const priceDutyFreeProduct = async (item: RequestedItem): Promise<PricedItem> => {
+   const product = await DutyFreeProduct.findOne({ _id: item.listingId, status: 'PUBLISHED' })
+   if (!product || !product.isAvailable) throw new Error('ITEM_UNAVAILABLE')
+   const shop = await DutyFreeShop.findOne({ _id: product.shop, status: 'PUBLISHED' })
+   if (!shop) throw new Error('ITEM_UNAVAILABLE')
+
+   const sell = baseAmount(product.sellPrice)
+   const cost = baseAmount(product.costPrice)
+   return {
+      vertical: VERTICALS.DUTY_FREE,
+      listingId: shop._id,
+      // The shop too: the customer's order page shows only this label, and the
+      // office collects each line from its shop.
+      listingLabel: `${label(product.name)} · ${label(shop.name)}`,
+      roomTypeId: product._id,
+      quantity: item.quantity,
+      unitSellPrice: sell,
+      unitCostPrice: cost,
+      lineTotal: sell * item.quantity,
+      lineCost: cost * item.quantity,
+      lineTotalByCurrency: scaled(sell, item.quantity),
+      ...feeOf(shop),
+   }
+}
+
 export const priceItem = (item: RequestedItem) => {
    if (item.vertical === VERTICALS.HOTEL) return priceStayItem(item)
    if (item.vertical === VERTICALS.RESTAURANT) return priceMenuItem(item)
    if (item.vertical === VERTICALS.VEHICLE_SALE) return priceSaleVehicle(item)
+   if (item.vertical === VERTICALS.DUTY_FREE) return priceDutyFreeProduct(item)
    if (item.vertical === VERTICALS.TRANSFER) return priceTransferItem(item)
    return priceListingItem(item)
 }
@@ -421,12 +458,12 @@ export const priceItem = (item: RequestedItem) => {
  * The delivery fee, shaped like a line so `settle` can treat it as one, and
  * converted the same way as the food it comes with.
  */
-export const priceDelivery = (zone: any, restaurantLabel: string): PricedItem => {
+export const priceDelivery = (zone: any, deliveryLabel: string, vertical: string = VERTICALS.RESTAURANT): PricedItem => {
    const fee = baseAmount(zone?.fee as Money)
    return {
-      vertical: VERTICALS.RESTAURANT,
+      vertical,
       listingId: zone._id,
-      listingLabel: `Livraison — ${restaurantLabel}`,
+      listingLabel: `Livraison — ${deliveryLabel}`,
       quantity: 1,
       unitSellPrice: fee,
       unitCostPrice: 0,

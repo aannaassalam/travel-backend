@@ -38,6 +38,7 @@ import * as smsService from '../services/notifications/sms.service'
 import { payPageLanguage } from '../services/payments/maxicash.service'
 import { francRateProblem, refreshRates } from '../services/fx.service'
 import { applyPromotion } from '../services/promotion.service'
+import { listStatusFilter } from '../services/adminCrud.service'
 import { asClient } from '../utils/clientContent'
 import { createOrder } from '../controllers/public/orderController'
 import { markCashReceived, markDocumentsDelivered, transitionOrder } from '../controllers/admin/orderController'
@@ -376,6 +377,13 @@ check('a promotion that has ended blocks no other edit', () => {
       () => applyPromotion({ sixHourPromoCompareAtPrice: { CDF: 210_000 } }, {}, ended, carSlots),
       /The promotion end date is in the past: choose today or a later day/
    )
+})
+
+check('no Archive in the panel: an archived record is listed as Inactive and under All', () => {
+   assert.deepStrictEqual(listStatusFilter(undefined), {})
+   assert.deepStrictEqual(listStatusFilter(''), {})
+   assert.deepStrictEqual(listStatusFilter('INACTIVE'), { status: { $in: ['INACTIVE', 'ARCHIVED'] } })
+   assert.deepStrictEqual(listStatusFilter('PUBLISHED'), { status: 'PUBLISHED' })
 })
 
 check('the biggest discount on any price, and what the public listing shows of each', () => {

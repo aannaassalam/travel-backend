@@ -14,7 +14,10 @@ import { Listing } from '../../model/listingModel'
 import { Customer } from '../../model/customerModel.admin'
 import { Order } from '../../model/orderModel'
 import { Restaurant } from '../../model/restaurantModel'
+import { DutyFreeShop } from '../../model/dutyFreeModel'
 import { getSettings } from '../../model/settingsModel'
+import { VisaApplication } from '../../model/visaModel'
+import { visaToReviewFilter } from '../../services/visa.service'
 import { pendingCompletionFilter, pendingDocumentFilter } from '../../services/orders/orderStage'
 import { currentRates } from '../../services/fx.service'
 import AppError from '../../utils/appError'
@@ -206,8 +209,10 @@ export const getDashboard = catchAsync(
          statusCounts(Restaurant),
       ])
 
+      // Duty Free shops count as inventory too.
+      const dutyFreeStatus = await statusCounts(DutyFreeShop)
       const countStatus = (s: string) =>
-         (hotelStatus[s] ?? 0) + (listingStatus[s] ?? 0) + (restaurantStatus[s] ?? 0)
+         (hotelStatus[s] ?? 0) + (listingStatus[s] ?? 0) + (restaurantStatus[s] ?? 0) + (dutyFreeStatus[s] ?? 0)
       const delta = (value: number, prev: number) => ({ value, previous: prev })
 
       const body: Record<string, any> = {
@@ -249,6 +254,8 @@ export const getDashboard = catchAsync(
             enquiriesOverdue,
             failedPayments24h,
             reversedPayments,
+            // E-Visa: new applications, and those the customer just sent documents to.
+            visaToReview: await VisaApplication.countDocuments(visaToReviewFilter()),
          },
          inventory: {
             published: countStatus(LISTING_STATUS.PUBLISHED),

@@ -5,6 +5,7 @@ import { NotificationLog } from '../../model/enquiryModel'
 import { Order } from '../../model/orderModel'
 import { Ride } from '../../model/rideModel'
 import { getSettings, ISettings } from '../../model/settingsModel'
+import { resolveLocalized } from '../../model/shared.schema'
 import { emailConfigured, sendEmail } from '../../utils/email_sms'
 import { rideVars } from '../transfers/rideVars'
 import { day, money, orderLink, travelWhen } from './notify.service'
@@ -15,13 +16,12 @@ import { day, money, orderLink, travelWhen } from './notify.service'
  * like the panel; every attempt is in the delivery log (channel EMAIL, event
  * OFFICE_<stage>).
  */
-export type BookingStage = 'NEW' | 'NEW_PAID' | 'PAID' | 'CONFIRMED' | 'DOCUMENTS' | 'COMPLETED'
+export type BookingStage = 'NEW' | 'NEW_PAID' | 'PAID' | 'DOCUMENTS' | 'COMPLETED'
 
 const SUBJECT: Record<BookingStage, (ref: string) => string> = {
    NEW: (ref) => `New booking ${ref}`,
    NEW_PAID: (ref) => `New booking ${ref}, paid online`,
    PAID: (ref) => `Payment received ${ref}`,
-   CONFIRMED: (ref) => `Booking confirmed ${ref}`,
    DOCUMENTS: (ref) => `Documents attached ${ref}`,
    COMPLETED: (ref) => `Booking completed ${ref}`,
 }
@@ -34,7 +34,6 @@ const OPENING: Record<BookingStage, (order: any, ride?: unknown) => string> = {
          : `A new booking was made, to be paid in cash at the office by ${day(order.cashDeadline)}.`,
    NEW_PAID: () => 'A new booking was made and paid online.',
    PAID: () => 'The payment was recorded and the booking is confirmed.',
-   CONFIRMED: () => 'The booking was confirmed.',
    // The batch just attached, as the timeline records it ("ETICKET v1, VOUCHER v1").
    DOCUMENTS: (order) =>
       `Documents were attached: ${
@@ -49,7 +48,7 @@ const FOOTER =
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 /** Every value is escaped: names, labels and places are typed by customers and staff. */
-const esc = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (c) => ESCAPES[c])
+export const esc = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (c) => ESCAPES[c])
 
 /**
  * The e-mail for one stage of one order, as subject, HTML and plain text. Pure,
@@ -71,6 +70,10 @@ export const officeMail = (stage: BookingStage, order: any, customer: any, ride?
             (items.length > 1 ? ` (+${items.length - 1} more)` : ''),
       ],
       ['Date', rv ? `${route}, ${rv.departure_date}` : travelWhen(order)],
+      // A meal or Duty Free order: where it goes (the point or zone, then the address).
+      ...(order.delivery
+         ? [['Delivery', [resolveLocalized(order.delivery.zoneName, 'en'), order.delivery.address].filter(Boolean).join(' · ')] as [string, string]]
+         : []),
       [
          'Quantity / travellers',
          [items.reduce((n, i) => n + (i.quantity ?? 0), 0), people && `${people} traveller${people > 1 ? 's' : ''}`]
@@ -111,7 +114,7 @@ export const officeMail = (stage: BookingStage, order: any, customer: any, ride?
 }
 
 /** Settings → Support email, else the primary office's, else the mailbox that sends. */
-const officeAddress = (settings: ISettings) =>
+export const officeAddress = (settings: ISettings) =>
    [settings.supportEmail, settings.offices?.find((o) => o.isPrimary)?.email, process.env.EMAIL_FROM, process.env.EMAIL_USERNAME]
       .map((a) => (a ?? '').trim())
       .find(Boolean) ?? ''

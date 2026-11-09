@@ -35,6 +35,7 @@ import {
    createDoc,
    deactivateDoc,
    deleteDoc,
+   listStatusFilter,
    paginate,
    sortBy,
    updateDoc,
@@ -68,7 +69,7 @@ const ENTITY = {
 
 // ------------------------------------------------------------- input checks
 
-const text = (raw: unknown, label: string, max: number, required = false) => {
+export const text = (raw: unknown, label: string, max: number, required = false) => {
    if (raw === undefined || raw === null) {
       if (required) throw new AppError(`${label} is required`, 400)
       return ''
@@ -81,7 +82,7 @@ const text = (raw: unknown, label: string, max: number, required = false) => {
 }
 
 /** Per language; French required where the record needs a name. */
-const localizedIn = (raw: unknown, label: string, max: number, frRequired = false): Localized => {
+export const localizedIn = (raw: unknown, label: string, max: number, frRequired = false): Localized => {
    const out = parseLocalized(raw, label, max)
    if (frRequired && !out.fr) throw new AppError(`${label}: the French text is required`, 400)
    return out
@@ -95,13 +96,13 @@ const whole = (raw: unknown, label: string, min: number, max: number) => {
    return n
 }
 
-const sortOrder = (raw: unknown) => {
+export const sortOrder = (raw: unknown) => {
    const n = raw === '' || raw === null ? NaN : Number(raw)
    if (!Number.isFinite(n)) throw new AppError('The order must be a number', 400)
    return n
 }
 
-const images = (raw: unknown, label = 'Photos') => {
+export const images = (raw: unknown, label = 'Photos') => {
    if (!Array.isArray(raw) || raw.length > 30 || raw.some((i) => typeof i !== 'string' || i.length > 1000)) {
       throw new AppError(`${label}: a list of uploaded pictures (30 at most)`, 400)
    }
@@ -395,7 +396,7 @@ const parkingInput = async (raw: any, creating: boolean) => {
 
 export const listParkings = catchAsync(async (req: Request, res: Response) => {
    const { status, city } = req.query
-   const filter: Record<string, any> = { status: status ? String(status) : { $ne: LISTING_STATUS.ARCHIVED } }
+   const filter: Record<string, any> = listStatusFilter(status)
    if (city) filter.city = String(city)
    const rx = searchRx(req.query.q)
    if (rx) filter.$or = [...LOCALES.map((l) => ({ [`name.${l}`]: rx })), { city: rx }, { slug: rx }, { address: rx }]
@@ -410,10 +411,10 @@ export const listParkings = catchAsync(async (req: Request, res: Response) => {
    })
 })
 
-/** Vehicles at each parking, archived ones aside. */
+/** Vehicles at each parking, all of them: one archived before reads as inactive and is listed with them. */
 const vehicleCounts = async (ids: unknown[]) => {
    const rows = await SaleVehicle.aggregate([
-      { $match: { parking: { $in: ids }, status: { $ne: LISTING_STATUS.ARCHIVED } } },
+      { $match: { parking: { $in: ids } } },
       { $group: { _id: '$parking', n: { $sum: 1 } } },
    ])
    return new Map(rows.map((r: any) => [String(r._id), r.n as number]))
@@ -448,7 +449,6 @@ export const updateParking = catchAsync(async (req: Request, res: Response) => {
 export const publishParking = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
    const parking = isValidObjectId(req.params.id) ? await Parking.findById(req.params.id) : null
    if (!parking) return next(notFound(ENTITY.PARKING))
-   if (parking.status === LISTING_STATUS.ARCHIVED) return next(new AppError('An archived parking cannot be published', 409))
    const blockers = parking.publishBlockers()
    if (blockers.length) return next(new AppError(`Cannot publish: ${blockers.join('; ')}`, 400))
    const updated = await updateDoc<IParking>(req, Parking, req.params.id, { status: LISTING_STATUS.PUBLISHED }, {
@@ -579,7 +579,7 @@ const parseSpecs = async (raw: unknown) => {
 /** The parking and type: both from the lists, and the type one the parking holds (when it names any). */
 const checkPlacement = async (parkingId: unknown, typeId: unknown) => {
    const parking = isValidObjectId(parkingId) ? await Parking.findById(parkingId).select('vehicleTypes status') : null
-   if (!parking || parking.status === LISTING_STATUS.ARCHIVED) throw new AppError('Choose a parking from the list', 400)
+   if (!parking) throw new AppError('Choose a parking from the list', 400)
    if (!isValidObjectId(typeId) || !(await VehicleType.exists({ _id: typeId }))) {
       throw new AppError('Choose a type of vehicle from the list', 400)
    }
@@ -632,7 +632,7 @@ const findVehicle = (id: string) => (isValidObjectId(id) ? withRefs(SaleVehicle.
 
 export const listVehicles = catchAsync(async (req: Request, res: Response) => {
    const q = req.query
-   const filter: Record<string, any> = { status: q.status ? String(q.status) : { $ne: LISTING_STATUS.ARCHIVED } }
+   const filter: Record<string, any> = listStatusFilter(q.status)
    if (q.availability) filter.availability = String(q.availability)
    if (q.parking) filter.parking = isValidObjectId(q.parking) ? String(q.parking) : null
    else if (q.city) filter.parking = { $in: await Parking.distinct('_id', { city: String(q.city) }) }
@@ -730,7 +730,6 @@ export const updateVehicle = catchAsync(async (req: Request, res: Response, next
 export const publishVehicle = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
    const vehicle = isValidObjectId(req.params.id) ? await SaleVehicle.findById(req.params.id) : null
    if (!vehicle) return next(notFound(ENTITY.VEHICLE))
-   if (vehicle.status === LISTING_STATUS.ARCHIVED) return next(new AppError('An archived vehicle cannot be published', 409))
    const blockers = vehicleBlockers(vehicle)
    if (blockers.length) return next(new AppError(`Cannot publish: ${blockers.join('; ')}`, 400))
    await updateDoc(req, SaleVehicle, req.params.id, { status: LISTING_STATUS.PUBLISHED }, { entityType: ENTITY.VEHICLE })

@@ -21,6 +21,8 @@ export type EnquiryStage = (typeof ENQUIRY_STAGES)[keyof typeof ENQUIRY_STAGES]
 export const ENQUIRY_KINDS = {
    PROPERTY: 'PROPERTY',
    REQUEST_TO_BOOK: 'REQUEST_TO_BOOK',
+   /** The contact page's "Write to us": about nothing in the catalogue, so no vertical. */
+   CONTACT: 'CONTACT',
 } as const
 
 /** §15: free text where an enum belongs destroys reporting within weeks. */
@@ -80,7 +82,10 @@ const enquirySchema = new Schema<IEnquiry>(
       vertical: {
          type: String,
          enum: Object.values(VERTICALS),
-         default: VERTICALS.PROPERTY,
+         // A contact message has none: the admin then shows it as "General".
+         default: function (this: IEnquiry) {
+            return this.kind === ENQUIRY_KINDS.CONTACT ? undefined : VERTICALS.PROPERTY
+         },
       },
       customerName: { type: String, required: true, trim: true },
       phone: { type: String, required: true, trim: true, index: true },
@@ -164,6 +169,15 @@ export const NOTIFICATION_EVENTS = {
    DRIVER_RIDE_REMOVED: 'DRIVER_RIDE_REMOVED',
    DRIVER_WELCOME: 'DRIVER_WELCOME',
    TRANSFER_ALERT: 'TRANSFER_ALERT',
+   /** E-Visa (2026-11-06), to the customer: SMS + push, or push only (services/visa.service VISA_STATUS_EVENTS). */
+   VISA_RECEIVED: 'VISA_RECEIVED',
+   VISA_INFO_REQUESTED: 'VISA_INFO_REQUESTED',
+   VISA_PAYMENT_RECEIVED: 'VISA_PAYMENT_RECEIVED',
+   VISA_LODGED: 'VISA_LODGED',
+   VISA_APPOINTMENT: 'VISA_APPOINTMENT',
+   VISA_APPROVED: 'VISA_APPROVED',
+   VISA_REFUSED: 'VISA_REFUSED',
+   VISA_CANCELLED: 'VISA_CANCELLED',
 } as const
 
 /** §11: a documented variable list, validated on save. */
@@ -193,6 +207,11 @@ export const TEMPLATE_VARIABLES = [
    'alert_by',
    /** A Google Maps link to where the alert was raised, or "non partagée". */
    'alert_location',
+   /** E-Visa: the application's reference, its country, and an appointment the office recorded. */
+   'visa_ref',
+   'visa_country',
+   'appointment_date',
+   'appointment_place',
 ] as const
 
 /**

@@ -225,6 +225,13 @@ check('the users and roles routes match the contract', () => {
    // Same order as registration, so assignable-roles is ahead of /users/:id.
 })
 
+check('an E-Visa passport number opens with orders:write alone (2026-11-09: needed on every application)', () => {
+   const route = business.find((r) => label(r) === 'POST /visa/applications/:id/unmask-passport')
+   assert.ok(route, 'the E-Visa unmask route is missing')
+   assert.strictEqual(route.permission, 'orders:write')
+   assert.strictEqual(route.stepUp, false, 'the E-Visa passport number should not ask for the password')
+})
+
 check('removing a record for good needs its own permission and the password again', () => {
    const purges = business.filter((r) => r.permission?.endsWith(':delete'))
    assert.ok(purges.length >= 9, `only ${purges.length} delete routes found`)

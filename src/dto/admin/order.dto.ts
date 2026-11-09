@@ -124,6 +124,8 @@ const orderDetailFields = (suppliers?: Map<string, SupplierContact>): FieldMap<I
          destination: i.destination,
          passengers: i.passengers ?? undefined,
          baggage: i.baggage ?? undefined,
+         // As sold; a line from before the field was national.
+         tripScope: ['FLIGHT', 'BUS'].includes(i.vertical) ? (i.tripScope ?? 'NATIONAL') : undefined,
          // A transfer line names its ride, so the booking page can link to it.
          rideId: i.vertical === 'TRANSFER' ? i.listingId?.toString() : undefined,
          // A vehicle for sale: the vehicle (listingId is its parking) and its stock reference.
@@ -156,6 +158,8 @@ const orderDetailFields = (suppliers?: Map<string, SupplierContact>): FieldMap<I
    /** Processing fees, in the total: francs, and in `chargedCurrency`. Absent when none. */
    processingFee: (o) => o.processingFee || undefined,
    processingFeeCharged: (o) => (o.processingFee ? o.processingFeeCharged : undefined),
+   /** An international bus or flight: when the customer confirmed the visa. */
+   visaConfirmedAt: (o) => o.visaConfirmedAt ?? undefined,
    /** Vehicle-for-sale orders only: the parking it is collected at, as the customer was told. */
    pickup: (o) => {
       const p = (o as any).pickup

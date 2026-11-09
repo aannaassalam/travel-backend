@@ -1,6 +1,7 @@
 import mongoose, { Document, Schema, Types } from 'mongoose'
 import { LISTING_STATUS, ListingStatus } from '../constants/domain.constants'
 import { Localized, localizedField, localizedText, Money, moneyField, videoField } from './shared.schema'
+import { keepTransferPlacesInStep } from './placeSyncHook'
 
 /**
  * Vehicles for sale (2026-11-04): a parking per town holds vehicles the office
@@ -184,6 +185,8 @@ parkingSchema.methods.publishBlockers = function (): string[] {
    return blockers
 }
 
+// Also a transfer pick-up place once published with a map position.
+keepTransferPlacesInStep(parkingSchema)
 export const Parking = mongoose.model<IParking>('Parking', parkingSchema, 'parkings')
 
 // -------------------------------------------------------------- the vehicle

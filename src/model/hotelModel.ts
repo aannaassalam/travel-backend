@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Types } from 'mongoose'
+import { keepTransferPlacesInStep } from './placeSyncHook'
 import {
    LISTING_STATUS,
    ListingStatus,
@@ -119,6 +120,8 @@ hotelSchema.methods.displayName = function (locale?: string) {
    return resolveLocalized(this.name, locale)
 }
 
+// Also a transfer pick-up place once published with a map position.
+keepTransferPlacesInStep(hotelSchema)
 export const Hotel = mongoose.model<IHotel>('Hotel', hotelSchema)
 
 // ---------------------------------------------------------------------------

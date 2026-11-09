@@ -110,4 +110,61 @@ export const NOTIFICATION_TEMPLATE_DEFAULTS: { event: string; body: Localized }[
       event: NOTIFICATION_EVENTS.TRANSFER_ALERT,
       body: { fr: 'ALERTE SÉCURITÉ course {{order_ref}} par {{alert_by}}. Chauffeur {{driver_name}} {{driver_phone}}, client {{customer_name}} {{customer_phone}}. Position : {{alert_location}}. {{ride_link}}' },
    },
+   // E-Visa (2026-11-06). Never a passport number in a message.
+   {
+      event: NOTIFICATION_EVENTS.VISA_RECEIVED,
+      body: {
+         fr: 'Bonjour {{customer_name}}, votre demande de visa {{visa_ref}} ({{visa_country}}) est bien reçue. Réglez les frais de service de {{amount}} à notre agence ou par mobile money en citant {{visa_ref}}.',
+         en: 'Hello {{customer_name}}, your visa application {{visa_ref}} ({{visa_country}}) is received. Pay the {{amount}} service fee at our office or by mobile money, quoting {{visa_ref}}.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.VISA_INFO_REQUESTED,
+      body: {
+         fr: "Demande de visa {{visa_ref}} : il nous faut des informations ou des documents de plus. Ouvrez votre demande sur le site ou l'application.",
+         en: 'Visa application {{visa_ref}}: we need more information or documents. Open your application on the website or the app.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.VISA_PAYMENT_RECEIVED,
+      body: {
+         fr: 'Paiement reçu pour votre demande de visa {{visa_ref}}. Merci {{customer_name}}.',
+         en: 'Payment received for your visa application {{visa_ref}}. Thank you {{customer_name}}.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.VISA_LODGED,
+      body: {
+         fr: "Votre demande de visa {{visa_ref}} ({{visa_country}}) a été déposée à l'ambassade.",
+         en: 'Your visa application {{visa_ref}} ({{visa_country}}) has been lodged with the embassy.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.VISA_APPOINTMENT,
+      body: {
+         fr: 'Rendez-vous pour votre visa {{visa_ref}} : {{appointment_date}}, {{appointment_place}}.',
+         en: 'Appointment for your visa {{visa_ref}}: {{appointment_date}}, {{appointment_place}}.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.VISA_APPROVED,
+      body: {
+         fr: 'Bonne nouvelle : votre visa {{visa_ref}} ({{visa_country}}) est accordé. Nous vous contactons pour la remise.',
+         en: 'Good news: your visa {{visa_ref}} ({{visa_country}}) has been granted. We will contact you to hand it over.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.VISA_REFUSED,
+      body: {
+         fr: "Votre demande de visa {{visa_ref}} ({{visa_country}}) a été refusée par l'ambassade. Le détail est dans votre demande ; votre passeport vous sera rendu.",
+         en: 'Your visa application {{visa_ref}} ({{visa_country}}) was refused by the embassy. The details are in your application; your passport will be returned.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.VISA_CANCELLED,
+      body: {
+         fr: 'Votre demande de visa {{visa_ref}} a été annulée.',
+         en: 'Your visa application {{visa_ref}} has been cancelled.',
+      },
+   },
 ]

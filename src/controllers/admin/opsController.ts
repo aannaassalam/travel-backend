@@ -40,7 +40,7 @@ const enquiryFields: FieldMap<any> = {
    id: (e) => e._id.toString(),
    reference: (e) => e.reference,
    kind: (e) => e.kind,
-   stage: (e) => e.stage,
+   stage: (e) => shownStage(e.stage),
    vertical: (e) => e.vertical,
    customerName: (e) => e.customerName,
    phone: (e) => e.phone,
@@ -80,7 +80,27 @@ const enquiryFields: FieldMap<any> = {
    createdAt: (e) => e.createdAt,
 }
 
+/** Every stage a lead may hold, in pipeline order (sorting). */
 const STAGES = Object.values(ENQUIRY_STAGES) as string[]
+/**
+ * Where the office moves a lead (2026-11-09): New → Contacted → Won / Lost.
+ * QUALIFIED and QUOTED stay in the schema, so older leads still load and save,
+ * and read as CONTACTED everywhere: the list, its filter and the totals.
+ */
+export const ENQUIRY_MOVES: string[] = [
+   ENQUIRY_STAGES.NEW,
+   ENQUIRY_STAGES.CONTACTED,
+   ENQUIRY_STAGES.WON,
+   ENQUIRY_STAGES.LOST,
+]
+const OLD_CONTACTED: string[] = [ENQUIRY_STAGES.QUALIFIED, ENQUIRY_STAGES.QUOTED]
+export const shownStage = (stage: string) =>
+   OLD_CONTACTED.includes(stage) ? ENQUIRY_STAGES.CONTACTED : stage
+/** The list's stage filter: Contacted takes in the two retired stages. */
+export const stageFilter = (stage: unknown) =>
+   stage === ENQUIRY_STAGES.CONTACTED
+      ? { $in: [ENQUIRY_STAGES.CONTACTED, ...OLD_CONTACTED] }
+      : String(stage)
 const REASONS = Object.values(LOSS_REASONS) as string[]
 const MAX_DETAIL = 1000
 
@@ -127,7 +147,7 @@ const overdueFilter = (slaHours: number) => ({
 export const listEnquiries = catchAsync(async (req: Request, res: Response) => {
    const settings = await getSettings()
    const filter: Record<string, any> = {}
-   if (req.query.stage) filter.stage = req.query.stage
+   if (req.query.stage) filter.stage = stageFilter(req.query.stage)
    if (req.query.kind) filter.kind = req.query.kind
    if (req.query.overdue === '1') Object.assign(filter, overdueFilter(settings.enquirySlaHours))
    // "Received between": the two date boxes above the list. Merged, because
@@ -185,8 +205,8 @@ export const enquirySummary = catchAsync(async (_req: Request, res: Response) =>
          { $group: { _id: null, count: { $sum: 1 }, value: { $sum: { $ifNull: ['$quotedAmount', 0] } } } },
       ]),
    ])
-   const byStage = Object.fromEntries(STAGES.map((s) => [s, 0]))
-   stages.forEach((s: any) => (byStage[s._id] = s.n))
+   const byStage = Object.fromEntries(ENQUIRY_MOVES.map((s) => [s, 0]))
+   stages.forEach((s: any) => (byStage[shownStage(s._id)] = (byStage[shownStage(s._id)] ?? 0) + s.n))
    return sendResponse(res, 200, 'OK', {
       byStage,
       overdue,
@@ -196,7 +216,7 @@ export const enquirySummary = catchAsync(async (_req: Request, res: Response) =>
 })
 
 /**
- * The one place a stage changes: first-contact clock, log line, quote SMS.
+ * The one place a stage changes: first-contact clock, log line.
  * `detail` null skips the log line, for a caller that writes its own.
  */
 const applyStage = (enquiry: any, stage: string, detail: string | null | undefined, req: Request) => {
@@ -213,31 +233,33 @@ const applyStage = (enquiry: any, stage: string, detail: string | null | undefin
          actorEmail: (req as any).admin?.email,
       })
    }
-   // A quote the customer is never told about is not a quote. App only (no
-   // SMS, 2026-10-26): pushed to the account that has this number, if any.
-   if (stage === ENQUIRY_STAGES.QUOTED) {
-      void Customer.findOne({ phone: enquiry.phone }).select('locale').lean()
-         .then((account) =>
-            notify({
-               event: NOTIFICATION_EVENTS.QUOTE_SENT,
-               recipient: enquiry.phone,
-               customer: account?._id,
-               sms: false,
-               // The language on their record, else French.
-               locale: customerLocale(account?.locale),
-               vars: {
-                  customer_name: enquiry.customerName,
-                  order_ref: enquiry.reference,
-                  listing_title: enquiry.listingLabel ?? '',
-                  // In francs, like every amount the office types.
-                  amount: enquiry.quotedAmount ? money(enquiry.quotedAmount, 'CDF') : '',
-                  currency: 'CDF',
-               },
-            })
-         )
-         .catch((err) => console.error('[notify] QUOTE_SENT failed:', err.message))
-   }
 }
+
+/**
+ * A quote the customer is never told about is not a quote. App only (no
+ * SMS, 2026-10-26): pushed to the account that has this number, if any.
+ */
+const pushQuote = (enquiry: any) =>
+   void Customer.findOne({ phone: enquiry.phone }).select('locale').lean()
+      .then((account) =>
+         notify({
+            event: NOTIFICATION_EVENTS.QUOTE_SENT,
+            recipient: enquiry.phone,
+            customer: account?._id,
+            sms: false,
+            // The language on their record, else French.
+            locale: customerLocale(account?.locale),
+            vars: {
+               customer_name: enquiry.customerName,
+               order_ref: enquiry.reference,
+               listing_title: enquiry.listingLabel ?? '',
+               // In francs, like every amount the office types.
+               amount: enquiry.quotedAmount ? money(enquiry.quotedAmount, 'CDF') : '',
+               currency: 'CDF',
+            },
+         })
+      )
+      .catch((err) => console.error('[notify] QUOTE_SENT failed:', err.message))
 
 /** Save, audit and answer with the enquiry — shared tail of every write. */
 const finishEnquiryWrite = async (
@@ -262,30 +284,29 @@ const finishEnquiryWrite = async (
       // The full enquiry only for someone who may read enquiries.
       enquiry: forReader(req, 'enquiries:read', () => withSla(enquiry, settings.enquirySlaHours), {
          id: enquiry._id.toString(),
-         stage: enquiry.stage,
+         stage: shownStage(enquiry.stage),
       }),
    })
 }
 
 export const updateEnquiryStage = catchAsync(
    async (req: Request, res: Response, next: NextFunction) => {
-      const { stage, lossReason } = req.body
-      if (!STAGES.includes(stage)) {
-         return next(new AppError(`stage must be one of: ${STAGES.join(', ')}`, 400))
+      const { stage } = req.body
+      if (!ENQUIRY_MOVES.includes(stage)) {
+         return next(new AppError(`stage must be one of: ${ENQUIRY_MOVES.join(', ')}`, 400))
       }
+      // Optional (2026-11-09): one tap marks a lead lost; the reason helps if known.
+      const lossReason = req.body.lossReason || undefined
       if (lossReason !== undefined && !REASONS.includes(lossReason)) {
          return next(new AppError(`lossReason must be one of: ${REASONS.join(', ')}`, 400))
-      }
-      if (stage === ENQUIRY_STAGES.LOST && !lossReason) {
-         // §7: LOST always carries a reason, or the pipeline teaches nothing.
-         return next(new AppError('A loss reason is required', 400))
       }
       const detail = detailText(req.body.detail)
       const enquiry = await Enquiry.findById(req.params.id)
       if (!enquiry) return next(new AppError('Enquiry not found', 404))
 
       const before = enquiry.toObject()
-      if (lossReason) enquiry.lossReason = lossReason
+      // Only a lost lead has a reason: a lead taken back up drops its old one.
+      enquiry.lossReason = stage === ENQUIRY_STAGES.LOST ? lossReason : undefined
       applyStage(enquiry, stage, detail, req)
       return finishEnquiryWrite(req, res, enquiry, before, `Moved to ${stage}`, detail)
    }
@@ -321,7 +342,10 @@ export const addEnquiryNote = catchAsync(
    }
 )
 
-/** Sets the amount, then moves to QUOTED — so the quote SMS carries a figure. */
+/**
+ * Records a quote: the amount, and a line in the log. The stage stays where it
+ * is (2026-11-09); the customer's app is told, as before.
+ */
 export const quoteEnquiry = catchAsync(
    async (req: Request, res: Response, next: NextFunction) => {
       const { amount, expiresAt } = req.body
@@ -352,8 +376,8 @@ export const quoteEnquiry = catchAsync(
          detail: detail ? `${line} — ${detail}` : line,
          actorEmail: (req as any).admin?.email,
       })
-      applyStage(enquiry, ENQUIRY_STAGES.QUOTED, null, req)
-      return finishEnquiryWrite(req, res, enquiry, before, 'Quote sent', detail)
+      await finishEnquiryWrite(req, res, enquiry, before, 'Quote recorded', detail)
+      pushQuote(enquiry)
    }
 )
 
@@ -585,17 +609,18 @@ const settingsFields: FieldMap<any> = {
    enabledLocales: (s) => s.enabledLocales,
    defaultLocale: (s) => s.defaultLocale,
    enabledCurrencies: (s) => s.enabledCurrencies,
-   baseCurrency: (s) => s.baseCurrency,
    /** Francs per 1 USD and per 1 EUR: every USD and EUR price is worked out from these. */
    exchangeRates: (s) => ratesInFrancs(s.get('exchangeRates')),
    priceChangeGuardPercent: (s) => s.priceChangeGuardPercent,
    holdTtlOnlineMinutes: (s) => s.holdTtlOnlineMinutes,
    holdTtlCashHours: (s) => s.holdTtlCashHours,
-   maxConcurrentCashHolds: (s) => s.maxConcurrentCashHolds,
-   customerExportRowCap: (s) => s.customerExportRowCap,
+   // No maintenance switch, cash-hold limit or export cap (2026-11-09): nothing
+   // acted on the first two, and there is no export button. The export keeps
+   // the model's default cap.
    enquirySlaHours: (s) => s.enquirySlaHours,
    passportRetentionDays: (s) => s.passportRetentionDays,
-   maintenanceMode: (s) => s.maintenanceMode,
+   /** E-Visa: uploaded files are deleted this many days after an application closes. */
+   visaDocumentRetentionDays: (s) => s.visaDocumentRetentionDays ?? 90,
    /** Transfers: where a ride's security alert is texted (blank = the primary office), and the road estimate factor. */
    transferAlertPhone: (s) => s.transferAlertPhone ?? '',
    transferDetourFactor: (s) => s.transferDetourFactor ?? 1.3,

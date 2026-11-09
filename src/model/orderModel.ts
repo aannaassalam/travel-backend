@@ -75,6 +75,8 @@ const orderItemSchema = new Schema(
       /** The route's departure point and destination, as sold. */
       origin: String,
       destination: String,
+      /** A bus or flight: NATIONAL or INTERNATIONAL, as the route was when sold. */
+      tripScope: { type: String, enum: ['NATIONAL', 'INTERNATIONAL'] },
       /**
        * A car hired by the hour: the hours from pick-up (`startDate`) to return
        * (`endDate`), both times as written. Absent on a car booked by the day
@@ -116,6 +118,11 @@ const deliverySchema = new Schema(
       etaMinutes: Number,
       /** "Second gate, ask for Papa Jean" — the thing that gets a driver there. */
       notes: String,
+      /**
+       * Duty Free: the kind of point chosen (OFFICE, AIRPORT, HOTEL…). OFFICE is
+       * collected and paid at the office; the others are delivered. Absent on meals.
+       */
+      pointKind: String,
    },
    { _id: false }
 )
@@ -257,6 +264,8 @@ export interface IOrder extends Document {
    processingFeeCharged?: number
    /** Vehicle-for-sale orders only; see pickupSchema. */
    pickup?: any
+   /** An international bus or flight: when the customer confirmed every traveller holds a visa (or needs none). */
+   visaConfirmedAt?: Date
    consent?: any
    documents: any
    timeline: any
@@ -386,6 +395,7 @@ const orderSchema = new Schema<IOrder>(
       processingFee: { type: Number, min: 0 },
       processingFeeCharged: { type: Number, min: 0 },
       pickup: pickupSchema,
+      visaConfirmedAt: Date,
       consent: consentSchema,
       documents: {
          type: [

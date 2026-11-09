@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import { NextFunction, Request, Response } from 'express'
-import { Types } from 'mongoose'
+import { isValidObjectId, Types } from 'mongoose'
 import {
    BASE_CURRENCY,
    FULFILMENT_STATUS,
@@ -18,7 +18,8 @@ import { Customer } from '../../model/customerModel.admin'
 import { Order } from '../../model/orderModel'
 import { Restaurant } from '../../model/restaurantModel'
 import { IRide, Ride } from '../../model/rideModel'
-import { toLocalized } from '../../model/shared.schema'
+import { resolveLocalized, toLocalized } from '../../model/shared.schema'
+import { DutyFreePoint, pointNeedsAddress } from '../../model/dutyFreeModel'
 import { rideOfOrder } from '../../services/transfers/rideLookup'
 import { PolicyVersion, getSettings } from '../../model/settingsModel'
 import {
@@ -394,6 +395,23 @@ export const createOrder = catchAsync(
       }
 
       /**
+       * An international bus or flight is booked only once the customer has
+       * confirmed that every traveller holds a visa or needs none (2026-11-06).
+       * Read from the route as sold, never from the client; a national trip
+       * ignores the flag.
+       */
+      const international = priced.some((p) => p.tripScope === 'INTERNATIONAL')
+      if (international && req.body?.visaConfirmed !== true) {
+         return next(
+            new AppError(
+               'This is an international trip: confirm that every traveller holds a valid visa for it, or does not need one.',
+               400,
+               'VISA_CONFIRMATION_REQUIRED'
+            )
+         )
+      }
+
+      /**
        * --- 1b. Restaurant orders: one kitchen, one address ------------------
        *
        * A delivery order is one driver leaving one restaurant with one bag. Two
@@ -448,6 +466,40 @@ export const createOrder = catchAsync(
             // As the restaurant has it, every language: each reader picks its own.
             zoneName: toLocalized(zone.name),
             etaMinutes: (restaurant.prepTimeMinutes ?? 0) + (zone.etaMinutes ?? 0),
+            notes: String(delivery?.notes ?? '').trim().slice(0, 300) || undefined,
+         }
+      }
+
+      /**
+       * --- 1b'. Duty Free: products of any shops, to one delivery point -------
+       *
+       * The point travels as `delivery.zoneId` and is read here, fee and all,
+       * never taken from the request. Every point but the office needs the
+       * customer's address (which terminal, hotel, restaurant, or any); the
+       * office's own is copied in. One delivery fee per order; each shop's
+       * processing fee once (`priceProcessingFee`, keyed by the shop).
+       */
+      const dutyFreeLines = priced.filter((p) => p.vertical === VERTICALS.DUTY_FREE)
+      if (dutyFreeLines.length) {
+         if (dutyFreeLines.length !== priced.length) {
+            return next(new AppError('Duty Free products are ordered on their own', 400, 'DUTY_FREE_ALONE'))
+         }
+         const delivery = req.body?.delivery
+         const point = isValidObjectId(delivery?.zoneId)
+            ? await DutyFreePoint.findOne({ _id: delivery.zoneId, isActive: true })
+            : null
+         if (!point) return next(new AppError('Choose a delivery point', 400, 'DELIVERY_POINT_REQUIRED'))
+         const typed = String(delivery?.address ?? '').trim()
+         if (pointNeedsAddress(point.kind) && !typed) {
+            return next(new AppError('Enter the delivery address for this point', 400, 'ADDRESS_REQUIRED'))
+         }
+         deliveryLine = priceDelivery(point, resolveLocalized(point.name), VERTICALS.DUTY_FREE)
+         deliveryDoc = {
+            address: (pointNeedsAddress(point.kind) ? typed : point.address || resolveLocalized(point.name)).slice(0, 300),
+            zoneId: point._id,
+            zoneName: toLocalized(point.name),
+            pointKind: point.kind,
+            etaMinutes: point.etaMinutes,
             notes: String(delivery?.notes ?? '').trim().slice(0, 300) || undefined,
          }
       }
@@ -632,6 +684,7 @@ export const createOrder = catchAsync(
                baggage: p.baggage,
                origin: p.origin,
                destination: p.destination,
+               tripScope: p.tripScope,
                rentalHours: p.rentalHours,
                stockRef: p.stockRef,
                unitSellPrice: p.unitSellPrice,
@@ -682,8 +735,12 @@ export const createOrder = catchAsync(
                : {}),
             // Where a vehicle is collected, as the customer is told it now.
             pickup: vehicleLine?.pickup,
+            ...(international ? { visaConfirmedAt: new Date() } : {}),
             travelDate: priced.find((p) => p.startDate)?.startDate,
-            timeline: [{ event: 'ORDER_CREATED', detail: `channel=WEB method=${method}` }],
+            timeline: [
+               { event: 'ORDER_CREATED', detail: `channel=WEB method=${method}` },
+               ...(international ? [{ event: 'VISA_CONFIRMED', detail: 'The customer confirmed every traveller holds a visa or needs none' }] : []),
+            ],
          })
 
          // The reference is what the driver portal and the office key the ride on.
@@ -711,8 +768,10 @@ export const createOrder = catchAsync(
           * Not awaited: a notification must never delay or fail a checkout.
           * `notifyOrder` swallows its own errors into the delivery log.
           */
+         // No text at booking (2026-11-09): the customer's one SMS is when the
+         // office confirms the booking completed. The app is still notified.
          if (method === PAYMENT_METHOD.CASH) {
-            void notifyOrder(NOTIFICATION_EVENTS.ORDER_CONFIRMED, order._id, { sms: true, office: 'NEW' })
+            void notifyOrder(NOTIFICATION_EVENTS.ORDER_CONFIRMED, order._id, { office: 'NEW' })
          }
 
          // The phone only, for the masked "sent to ••••0985" line, as getOrder does:

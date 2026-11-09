@@ -113,6 +113,21 @@ export const archiveDoc = async <T>(
 }
 
 /**
+ * The status filter of an admin list. The panel has no Archive any more
+ * (2026-11-09) and shows a record archived before as Inactive, so it is listed
+ * with the inactive ones, and under All. The stored status stays: no migration.
+ */
+export const listStatusFilter = (status: unknown): Record<string, unknown> =>
+   !status
+      ? {}
+      : {
+           status:
+              status === LISTING_STATUS.INACTIVE
+                 ? { $in: [LISTING_STATUS.INACTIVE, LISTING_STATUS.ARCHIVED] }
+                 : String(status),
+        }
+
+/**
  * Take a record off the website without archiving it. Publishing brings it
  * back, and unlike an archived record it stays in the admin lists — one click
  * from live again. Whatever it was (published, sold out, expired) it ends up

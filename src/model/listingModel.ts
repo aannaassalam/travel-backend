@@ -37,6 +37,14 @@ import {
 export const isScheduledRoute = (vertical: string) =>
    vertical === VERTICALS.BUS || vertical === VERTICALS.FLIGHT
 
+/** A bus or flight route's trip: an INTERNATIONAL one needs the customer's visa confirmation to book. */
+export const TRIP_SCOPES = ['NATIONAL', 'INTERNATIONAL'] as const
+export type TripScope = (typeof TRIP_SCOPES)[number]
+
+/** What the DTOs send: a route's scope, an old record's as national; nothing for any other service. */
+export const tripScopeOf = (l: { vertical: string; tripScope?: string }) =>
+   isScheduledRoute(l.vertical) ? (l.tripScope ?? 'NATIONAL') : undefined
+
 /** Today in Kinshasa (UTC+1, like KINSHASA_OFFSET), as YYYY-MM-DD. */
 const kinshasaDay = (now: number) => new Date(now + 3600_000).toISOString().slice(0, 10)
 
@@ -313,6 +321,8 @@ export interface IListing extends Document {
    videoUrl?: string
    /** Who it is bought from; for a bus or flight route, its travel agency. */
    supplier?: Types.ObjectId
+   /** Buses and flights only: an international trip asks the customer to confirm a visa. Unset reads as national. */
+   tripScope?: TripScope
    /**
     * Whole francs (USD/EUR are worked out — see moneyField). Cost is
     * required except for Properties, which have no cost of goods. For a bus or
@@ -399,6 +409,7 @@ const listingSchema = new Schema<IListing>(
       images: { type: [String], default: [] },
       videoUrl: videoField(),
       supplier: { type: Schema.Types.ObjectId, ref: 'Supplier', index: true },
+      tripScope: { type: String, enum: TRIP_SCOPES, default: 'NATIONAL' },
       costPrice: moneyField(),
       sellPrice: moneyField(),
       processingFee: moneyField(),

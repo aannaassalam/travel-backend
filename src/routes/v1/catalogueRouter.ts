@@ -26,6 +26,7 @@ import {
    getSiteCurrencies,
 } from '../../controllers/public/siteController'
 import { listPartners } from '../../controllers/public/partnerController'
+import { mapPlaces } from '../../controllers/public/mapController'
 import { createEnquiry } from '../../controllers/public/enquiryController'
 import { getPolicy } from '../../controllers/public/policyController'
 import { listLocations, listRoutes } from '../../controllers/public/locationController'
@@ -138,6 +139,8 @@ const live: express.RequestHandler = (_req, res, next) => {
    next()
 }
 router.get('/vehicles/:stockRef', live, getVehicle)
+// The town map: every place with a pin in one town. Limited and cached as a search.
+router.get('/map/places', searchLimiter, priced, mapPlaces)
 router.get('/parkings', cacheable(300), listParkings)
 router.get('/parkings/:slug', cacheable(300), getParking)
 

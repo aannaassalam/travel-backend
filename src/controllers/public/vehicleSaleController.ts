@@ -288,7 +288,7 @@ export const getVehicle = catchAsync(async (req: Request, res: Response) => {
 })
 
 /** Vehicles on sale per parking. */
-const onSaleCounts = async (ids: unknown[]) => {
+export const onSaleCounts = async (ids: unknown[]) => {
    const rows = await SaleVehicle.aggregate([
       { $match: { ...ON_SALE, parking: { $in: ids } } },
       { $group: { _id: '$parking', n: { $sum: 1 } } },

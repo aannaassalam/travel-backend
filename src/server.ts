@@ -39,6 +39,7 @@ import {
 import { keepRatesFresh, refreshRates } from './services/fx.service'
 import { refreshStandardWording } from './services/standardWording.service'
 import { paymentsStatus } from './services/payments/maxicash.service'
+import { syncTransferPlaces } from './services/transfers/placeSync'
 
 const PORT = process.env.PORT || 3001
 
@@ -71,6 +72,10 @@ async function bootstrap() {
    await migrateCatalogueModel().catch((e) =>
       console.error('Could not bring the catalogue up to date:', e.message)
    )
+   // Published hotels, restaurants and parkings as transfer pick-up places.
+   await syncTransferPlaces()
+      .then((r) => console.log(`Transfer places in step with the catalogue: ${r.linked} linked, ${r.removed} removed`))
+      .catch((e) => console.error('Could not sync transfer places:', e.message))
    // A new event's default wording, so it is not silent; the office's stays.
    await ensureDefaultTemplates().catch((e) =>
       console.error('Could not add the missing notification templates:', e.message)

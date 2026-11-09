@@ -43,6 +43,11 @@ import {
 } from '../services/transfers/rideLifecycle'
 import { distanceBetween, estimate, haversineKm, sampleRoute } from '../services/transfers/routing.service'
 import { cashDeadlineFor, TRANSFER_CASH_GRACE_MS } from '../services/orders/pricing.service'
+import { Hotel } from '../model/hotelModel'
+import { Restaurant } from '../model/restaurantModel'
+import { TransferPlace } from '../model/transferPlaceModel'
+import { Parking } from '../model/vehicleSaleModel'
+import { syncTransferPlaces } from '../services/transfers/placeSync'
 
 let failures = 0
 const check = async (name: string, fn: () => void | Promise<void>) => {
@@ -485,6 +490,37 @@ const main = async () => {
       assert.strictEqual(out.cost, 24_200)
       assert.strictEqual(out.timeline[0].detail, 'internal')
       assert.ok(!JSON.stringify(out).includes('LEAKED'), 'the driver hash or licence reached the admin ride')
+   })
+
+   console.log('\nPlaces copied from the catalogue (2026-11-09)')
+   await check('published hotels, restaurants and parkings with a position become places; the rest leave', async () => {
+      const id = () => new Types.ObjectId()
+      const h = id(), r = id(), p = id(), stale = id()
+      const rows: Record<string, any[]> = {
+         Hotel: [{ _id: h, name: { fr: 'Hôtel Memling' }, city: 'Kinshasa', geo: { lat: -4.3, lng: 15.3 } }],
+         Restaurant: [{ _id: r, name: { fr: 'Chez Ntemba' }, city: 'Kinshasa', geo: { lat: -4.31, lng: 15.31 } }, { _id: id(), name: {}, city: 'Kinshasa', geo: { lat: 1, lng: 1 } }],
+         Parking: [{ _id: p, name: { fr: 'Parking Gombe' }, city: 'Kinshasa', geo: { lat: -4.32, lng: 15.32 } }],
+      }
+      const seen: Record<string, any> = {}
+      for (const model of [Hotel, Restaurant, Parking] as any[]) {
+         model.find = (filter: any) => {
+            seen[model.modelName] = filter
+            return { select: () => ({ lean: async () => rows[model.modelName] }) }
+         }
+      }
+      let ops: any[] = []
+      let deleted: any
+      ;(TransferPlace as any).bulkWrite = async (o: any[]) => (ops = o)
+      ;(TransferPlace as any).find = () => ({ select: () => ({ lean: async () => [{ _id: 'keep', source: { kind: 'HOTEL', id: h } }, { _id: 'drop', source: { kind: 'RESTAURANT', id: stale } }] }) })
+      ;(TransferPlace as any).deleteMany = async (f: any) => (deleted = f)
+      const out = await syncTransferPlaces()
+      assert.strictEqual(seen.Hotel.status, 'PUBLISHED', 'only published records')
+      assert.ok(seen.Parking['geo.lat'], 'only records with a position')
+      assert.deepStrictEqual(out, { linked: 3, removed: 1 }, 'the one without a French name is skipped')
+      assert.deepStrictEqual(ops.map((o) => o.updateOne.update.$set.kind), ['HOTEL', 'RESTAURANT', 'PARKING'])
+      assert.strictEqual(ops[0].updateOne.upsert, true)
+      assert.ok(!('isActive' in ops[0].updateOne.update.$set), "the office's on/off is not overwritten")
+      assert.deepStrictEqual(deleted, { _id: { $in: ['drop'] } }, 'a place whose record left the catalogue goes')
    })
 
    console.log(failures === 0 ? '\nAll transfer checks passed.\n' : `\n${failures} transfer check(s) FAILED.\n`)

@@ -16,6 +16,7 @@ import {
    deleteDoc,
    createDoc,
    deactivateDoc,
+   listStatusFilter,
    paginate,
    sortBy,
    translatedCount,
@@ -85,9 +86,7 @@ const SECTION_RANK = Object.values(MENU_SECTIONS).reduce<Record<string, number>>
 
 export const listRestaurants = catchAsync(async (req: Request, res: Response) => {
    const { status, city, q } = req.query
-   const filter: Record<string, any> = {}
-   // Archived records stay in the database forever but out of the way.
-   filter.status = status ? status : { $ne: LISTING_STATUS.ARCHIVED }
+   const filter: Record<string, any> = listStatusFilter(status)
    if (city) filter.city = city
    // Search every locale, not only the default one — plus city, slug, cuisine.
    const term = searchTerm(q)
@@ -386,9 +385,7 @@ export const publishMenuItem = catchAsync(
    async (req: Request, res: Response, next: NextFunction) => {
       const dish = await ownDish(req)
       if (!dish) return next(new AppError('Menu item not found', 404))
-      if (dish.status === LISTING_STATUS.ARCHIVED) {
-         return next(new AppError('An archived dish cannot be published', 409))
-      }
+      // One archived before (the panel has no Archive now) reads as inactive: publishing brings it back.
 
       const blockers: string[] = []
       if (!dish.name?.fr) blockers.push('French name is required')

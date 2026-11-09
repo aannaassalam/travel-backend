@@ -16,6 +16,8 @@ export const VERTICALS = {
    TRANSFER: 'TRANSFER',
    /** A vehicle bought whole, collected at its parking. The line names the parking, the vehicle in `roomTypeId`. */
    VEHICLE_SALE: 'VEHICLE_SALE',
+   /** Duty Free products, delivered to a point. The line names the shop, the product in `roomTypeId`. */
+   DUTY_FREE: 'DUTY_FREE',
 } as const
 export type Vertical = (typeof VERTICALS)[keyof typeof VERTICALS]
 

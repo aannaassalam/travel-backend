@@ -72,6 +72,18 @@ export const readTrip = (raw: any, now = Date.now()) => {
    }
 }
 
+/**
+ * The kind as sent, if it is one. None: a message about no service and no
+ * listing is a contact message (the app's "Write to us" sends none), anything
+ * else a request to book, as before.
+ */
+export const enquiryKind = (kind: unknown, vertical: unknown, label: string) =>
+   Object.values(ENQUIRY_KINDS).includes(kind as any)
+      ? (kind as string)
+      : vertical || label
+        ? ENQUIRY_KINDS.REQUEST_TO_BOOK
+        : ENQUIRY_KINDS.CONTACT
+
 /** POST /api/v1/enquiries */
 export const createEnquiry = catchAsync(async (req: Request, res: Response) => {
    const { kind, vertical, customerName, phone, email, message, listingLabel, trip } =
@@ -99,12 +111,14 @@ export const createEnquiry = catchAsync(async (req: Request, res: Response) => {
    const body = String(message ?? '').trim()
    if (!body) throw new AppError('A message is required', 400)
 
-   const resolvedKind = Object.values(ENQUIRY_KINDS).includes(kind)
-      ? kind
-      : ENQUIRY_KINDS.REQUEST_TO_BOOK
-   const resolvedVertical = Object.values(VERTICALS).includes(vertical)
-      ? vertical
-      : VERTICALS.PROPERTY
+   const resolvedKind = enquiryKind(kind, vertical, label)
+   // A contact message is about nothing in the catalogue: no vertical.
+   const resolvedVertical =
+      resolvedKind === ENQUIRY_KINDS.CONTACT
+         ? undefined
+         : Object.values(VERTICALS).includes(vertical)
+           ? vertical
+           : VERTICALS.PROPERTY
    // Only a bus or flight has a departure to ask about; anything else drops it.
    const resolvedTrip =
       trip != null && [VERTICALS.BUS, VERTICALS.FLIGHT].includes(resolvedVertical)
@@ -205,4 +219,14 @@ if (require.main === module) {
    refused({ date: '2030-01-09', time: '06:30', adults: 1.5 })
    refused('2030-01-09 06:30')
    console.log('enquiry trip: ok')
+
+   // The contact form's message is filed as one, with no vertical (2026-11-09).
+   assert.strictEqual(enquiryKind('CONTACT', 'FLIGHT', ''), 'CONTACT')
+   assert.strictEqual(enquiryKind(undefined, undefined, ''), 'CONTACT')
+   assert.strictEqual(enquiryKind(undefined, 'PROPERTY', ''), 'REQUEST_TO_BOOK')
+   assert.strictEqual(enquiryKind('BOGUS', undefined, 'Villa'), 'REQUEST_TO_BOOK')
+   assert.strictEqual(enquiryKind('PROPERTY', 'PROPERTY', 'Villa'), 'PROPERTY')
+   assert.strictEqual(new Enquiry({ kind: 'CONTACT' }).vertical, undefined)
+   assert.strictEqual(new Enquiry({ kind: 'REQUEST_TO_BOOK' }).vertical, 'PROPERTY')
+   console.log('enquiry kind: ok')
 }

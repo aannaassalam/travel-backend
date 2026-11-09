@@ -30,6 +30,8 @@ const REDACTED_KEYS = [
    'apikey',
    'credentials',
    'documentnumber',
+   // An E-Visa traveller's passport number, encrypted at rest like documentNumber.
+   'passportnumber',
 ]
 
 const redact = (value: any): any => {
