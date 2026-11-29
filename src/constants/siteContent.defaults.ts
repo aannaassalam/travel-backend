@@ -116,8 +116,8 @@ export const SITE_CONTENT_DEFAULTS = {
       listTitle: { fr: 'Ce que nous ne faisons pas', en: 'What we do not do' },
       listItems: [
          {
-            fr: "Nous ne cachons pas nos conditions d'annulation : 80 % du montant payé est remboursable après déduction des frais de dossier, et nous vous le disons avant que vous payiez, pas après.",
-            en: 'We do not hide our cancellation terms: 80% of the amount paid is refundable after deducting processing fees, and we tell you before you pay, not after.',
+            fr: "Nous ne cachons pas nos conditions d'annulation : 80 % du montant payé est remboursable après déduction des taxes et frais, et nous vous le disons avant que vous payiez, pas après.",
+            en: 'We do not hide our cancellation terms: 80% of the amount paid is refundable after deducting taxes and fees, and we tell you before you pay, not after.',
          },
          {
             fr: "Nous n'affichons pas de faux compteurs d'urgence. Quand il reste trois places, c'est qu'il en reste trois.",
@@ -155,8 +155,8 @@ export const SITE_CONTENT_DEFAULTS = {
          {
             question: { fr: 'Puis-je annuler et être remboursé ?', en: 'Can I cancel and get a refund?' },
             answer: {
-               fr: "Oui. En cas d'annulation, 80 % du montant payé est remboursable après déduction des frais de dossier. Pour annuler une réservation, contactez-nous : l'annulation libère la place ou la chambre. Cette condition vous est présentée trois fois avant le paiement et votre acceptation est enregistrée.",
-               en: 'Yes. If you cancel, 80% of the amount paid is refundable after deducting processing fees. To cancel a booking, contact us: cancelling releases the seat or room. This condition is shown to you three times before payment and your acceptance is recorded.',
+               fr: "Oui. En cas d'annulation, 80 % du montant payé est remboursable après déduction des taxes et frais. Pour annuler une réservation, contactez-nous : l'annulation libère la place ou la chambre. Cette condition vous est présentée trois fois avant le paiement et votre acceptation est enregistrée.",
+               en: 'Yes. If you cancel, 80% of the amount paid is refundable after deducting taxes and fees. To cancel a booking, contact us: cancelling releases the seat or room. This condition is shown to you three times before payment and your acceptance is recorded.',
             },
          },
          {
@@ -245,8 +245,8 @@ export const SITE_CONTENT_DEFAULTS = {
        * checkout.
        */
       notice: {
-         fr: "En cas d'annulation, 80 % du montant payé est remboursable après déduction des frais de dossier. Pour annuler une réservation, contactez-nous.",
-         en: 'If you cancel, 80% of the amount paid is refundable after deducting processing fees. To cancel a booking, contact us.',
+         fr: "En cas d'annulation, 80 % du montant payé est remboursable après déduction des taxes et frais. Pour annuler une réservation, contactez-nous.",
+         en: 'If you cancel, 80% of the amount paid is refundable after deducting taxes and fees. To cancel a booking, contact us.',
       },
       /**
        * The bold words in front of that sentence, wherever it stands beside a
@@ -256,8 +256,8 @@ export const SITE_CONTENT_DEFAULTS = {
       noticeTitle: { fr: "Conditions d'annulation", en: 'Cancellation terms' },
       /** The same terms where only a few words fit: the badge on offer cards. */
       noticeShort: {
-         fr: "Remboursable à 80 % après déduction des frais de dossier",
-         en: '80% refundable after deducting processing fees',
+         fr: "Remboursable à 80 % après déduction des taxes et frais",
+         en: '80% refundable after deducting taxes and fees',
       },
       /** Printed after "© 2026 " — the site adds the year itself. */
       copyright: {
@@ -269,7 +269,8 @@ export const SITE_CONTENT_DEFAULTS = {
 
 /**
  * Default wording that was replaced (2026-10-26: bookings became 80% refundable
- * after deducting processing fees), next to its replacement. The panel saves
+ * after deducting processing fees; 2026-11-27: those fees became "taxes et
+ * frais" / "taxes and fees"), next to its replacement. The panel saves
  * whole sections, so a section the office ever saved holds the old defaults
  * word for word and new ones never reach it: each boot swaps a text that is
  * still exactly `old` for `now` (services/standardWording.service). `[]` is
@@ -325,5 +326,35 @@ export const PREVIOUS_SITE_WORDING: { path: string; old: Record<string, string>;
          en: 'Contact us immediately. These situations fall outside the no-refund policy: they are handled case by case by management, who will propose a solution.',
       },
       now: SITE_CONTENT_DEFAULTS.help.faq[6].answer,
+   },
+   // 2026-11-27: "frais de dossier" / "processing fees" became "taxes et frais" / "taxes and fees".
+   {
+      path: 'footer.notice',
+      old: {
+         fr: "En cas d'annulation, 80 % du montant payé est remboursable après déduction des frais de dossier. Pour annuler une réservation, contactez-nous.",
+         en: 'If you cancel, 80% of the amount paid is refundable after deducting processing fees. To cancel a booking, contact us.',
+      },
+      now: SITE_CONTENT_DEFAULTS.footer.notice,
+   },
+   {
+      path: 'footer.noticeShort',
+      old: { fr: 'Remboursable à 80 % après déduction des frais de dossier', en: '80% refundable after deducting processing fees' },
+      now: SITE_CONTENT_DEFAULTS.footer.noticeShort,
+   },
+   {
+      path: 'about.listItems[]',
+      old: {
+         fr: "Nous ne cachons pas nos conditions d'annulation : 80 % du montant payé est remboursable après déduction des frais de dossier, et nous vous le disons avant que vous payiez, pas après.",
+         en: 'We do not hide our cancellation terms: 80% of the amount paid is refundable after deducting processing fees, and we tell you before you pay, not after.',
+      },
+      now: SITE_CONTENT_DEFAULTS.about.listItems[0],
+   },
+   {
+      path: 'help.faq[].answer',
+      old: {
+         fr: "Oui. En cas d'annulation, 80 % du montant payé est remboursable après déduction des frais de dossier. Pour annuler une réservation, contactez-nous : l'annulation libère la place ou la chambre. Cette condition vous est présentée trois fois avant le paiement et votre acceptation est enregistrée.",
+         en: 'Yes. If you cancel, 80% of the amount paid is refundable after deducting processing fees. To cancel a booking, contact us: cancelling releases the seat or room. This condition is shown to you three times before payment and your acceptance is recorded.',
+      },
+      now: SITE_CONTENT_DEFAULTS.help.faq[0].answer,
    },
 ]

@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response } from 'express'
+import { isValidObjectId } from 'mongoose'
 
 import { AUDIT_ACTIONS } from '../../constants/admin.constants'
 import {
@@ -14,6 +15,7 @@ import { PhoneVerification } from '../../model/phoneVerificationModel'
 import { Review } from '../../model/reviewModel'
 import { deleteDoc, paginate, sortBy, updateDoc } from '../../services/adminCrud.service'
 import { recordAudit } from '../../services/auditLog.service'
+import { removeCustomerRecruitment } from '../../services/jobAccount.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
@@ -178,6 +180,10 @@ export const deleteCustomer = catchAsync(
                'HAS_BOOKINGS'
             )
          )
+      }
+      // Their candidate profile (and its files) and recruiter record go with the account.
+      if (isValidObjectId(req.params.id) && (await Customer.exists({ _id: req.params.id }))) {
+         await removeCustomerRecruitment(req.params.id, (req as any).admin?.email ?? 'office')
       }
       const customer = await deleteDoc<any>(req, Customer, { _id: req.params.id }, {
          entityType: 'Customer',

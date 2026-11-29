@@ -155,7 +155,8 @@ export const notify = async ({
                      title: PUSH_TITLE,
                      body,
                      // A tap opens the order (or the visa application, by its EV- reference); an enquiry's reference is not one.
-                     data: { event, reference: order ? String(vars.order_ref ?? '') : String(vars.visa_ref ?? '') },
+                     // A job event carries its posting's JOB- reference.
+                     data: { event, reference: order ? String(vars.order_ref ?? '') : String(vars.visa_ref ?? vars.job_ref ?? '') },
                   }
                )
                pushed = result.delivered > 0

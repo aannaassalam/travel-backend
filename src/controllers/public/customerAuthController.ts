@@ -8,6 +8,7 @@ import { Order } from '../../model/orderModel'
 import { PhoneVerification } from '../../model/phoneVerificationModel'
 import { Review } from '../../model/reviewModel'
 import { ridesOfOrders } from '../../services/transfers/rideLookup'
+import { removeCustomerRecruitment } from '../../services/jobAccount.service'
 import {
    CUSTOMER_SESSION_MS,
    MIN_PASSWORD_LENGTH,
@@ -496,6 +497,9 @@ export const updateMe = catchAsync(
  */
 export const deleteMe = catchAsync(async (req: Request, res: Response) => {
    const c = (req as any).customer
+   // First, so a failure leaves the account to delete again: their candidate
+   // profile and its files, and their recruiter record, go with it.
+   await removeCustomerRecruitment(c._id, 'account deleted')
    const tombstone = `deleted-${crypto
       .createHash('sha256')
       .update(String(c.phone))

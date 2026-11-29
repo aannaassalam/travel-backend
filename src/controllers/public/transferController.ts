@@ -24,6 +24,13 @@ import { sameName } from '../../utils/sameName'
 
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\0/g, '').trim().slice(0, max) : '')
 
+/**
+ * The places a customer may be offered: active, and never one copied from a
+ * vehicle-sale parking (2026-11-27) — a parking is named only on the order of
+ * whoever bought there. The admin's Places table still lists them.
+ */
+const OFFERED = { isActive: true, 'source.kind': { $ne: 'PARKING' } }
+
 /** GET /transfers/categories — the active categories, cheapest arrangement first (sortOrder). */
 export const listCategories = catchAsync(async (_req: Request, res: Response) => {
    const items = await VehicleCategory.find({ isActive: true }).sort({ sortOrder: 1, 'name.fr': 1 }).limit(50)
@@ -56,7 +63,7 @@ export const listPlaces = catchAsync(async (req: Request, res: Response) => {
    const [saved, location] = await Promise.all([
       // ponytail: matched here rather than in Mongo, which has no accent-blind
       // regex; fine for an office's few hundred places per city.
-      TransferPlace.find({ city: sameName(city), isActive: true }).sort({ sortOrder: 1, 'name.fr': 1 }).limit(500),
+      TransferPlace.find({ city: sameName(city), ...OFFERED }).sort({ sortOrder: 1, 'name.fr': 1 }).limit(500),
       q.length >= 3 ? Location.findOne({ name: sameName(city), isActive: true }).select('geo').lean() : null,
    ])
    const words = fold(q).split(/\s+/).filter(Boolean)
@@ -90,7 +97,7 @@ export const nameMapPoint = catchAsync(async (req: Request, res: Response, next:
       return next(new AppError('That point is outside the DRC', 400, 'INVALID_POINT'))
    }
    const near = await TransferPlace.find({
-      isActive: true,
+      ...OFFERED,
       lat: { $gte: lat - NEAR_PLACE_DEG, $lte: lat + NEAR_PLACE_DEG },
       lng: { $gte: lng - NEAR_PLACE_DEG, $lte: lng + NEAR_PLACE_DEG },
    }).limit(20)

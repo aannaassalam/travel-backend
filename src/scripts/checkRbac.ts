@@ -232,6 +232,14 @@ check('an E-Visa passport number opens with orders:write alone (2026-11-09: need
    assert.strictEqual(route.stepUp, false, 'the E-Visa passport number should not ask for the password')
 })
 
+check('recruitment is guarded by jobs:* alone, and the super admin holds it (2026-11-27)', () => {
+   const rows = business.filter((r) => r.path.startsWith('/jobs/'))
+   assert.ok(rows.length >= 30, `only ${rows.length} recruitment routes found`)
+   assert.deepStrictEqual(rows.filter((r) => !r.permission?.startsWith('jobs:')).map(label), [], 'a recruitment route outside jobs:*')
+   for (const p of ['jobs:read', 'jobs:write', 'jobs:delete']) assert.ok(permissionsFor(ADMIN_ROLES.SUPER_ADMIN).includes(p as any), p)
+   assert.strictEqual(rows.find((r) => label(r) === 'DELETE /jobs/candidates/:id')?.stepUp, true, 'deleting a candidate without the password')
+})
+
 check('removing a record for good needs its own permission and the password again', () => {
    const purges = business.filter((r) => r.permission?.endsWith(':delete'))
    assert.ok(purges.length >= 9, `only ${purges.length} delete routes found`)

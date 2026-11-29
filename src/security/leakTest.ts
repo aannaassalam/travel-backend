@@ -29,7 +29,6 @@ import { presentPublicUser } from '../dto/public/user.dto'
 import {
    presentHotel,
    presentListing,
-   presentParkings,
    presentRestaurant,
    presentVehicleCards,
    presentVehicleDetail,
@@ -38,9 +37,10 @@ import { getSiteContact } from '../controllers/public/siteController'
 import * as settingsModel from '../model/settingsModel'
 import { presentOrder } from '../dto/public/order.dto'
 import { presentDutyFreeCategories, presentDutyFreePoints, presentDutyFreeProducts } from '../dto/public/dutyFree.dto'
-import { presentMapItems } from '../dto/public/map.dto'
+import { MAP_KINDS, presentMapItems } from '../dto/public/map.dto'
 import { presentOwnReview, presentReviews } from '../dto/public/review.dto'
 import { presentPublicApplication } from '../dto/public/visa.dto'
+import { presentMyApplication, presentPublicPosting, presentRecruiterCandidate } from '../dto/public/jobs.dto'
 import { presentVisaApplication } from '../dto/admin/visa.dto'
 import { presentDriverRide, presentPublicCategory, presentPublicRide } from '../dto/public/transfer.dto'
 import { authorNameOf } from '../services/reviews.service'
@@ -286,6 +286,8 @@ const saleVehicle = () => {
       slug: 'parking-gombe',
       city: 'Kinshasa',
       address: '45, boulevard du 30 Juin',
+      phone: '+243810009999',
+      geo: { lat: -4.3051, lng: 15.3122 },
       openingHours: { fr: 'Lun–Sam 8h–18h' },
       status: 'PUBLISHED',
       supplier: { _id: 'x', name: 'Secret Supplier Ltd', phone: 'LEAKED' },
@@ -339,19 +341,21 @@ check('the vehicle card and page never carry the VIN, the cost or the reserving 
       )
       assert.ok(!VEHICLE_PRIVATE.some((f) => json.includes(`"${f}"`)), `vehicle ${label} names a private field — ${json}`)
    }
-   assertNoFields('vehicle page parking', page.parking, [...NEVER_PUBLIC, 'status'])
+   // 2026-11-27: no parking before an order — its town only (the order's pickup names it).
+   for (const [label, out] of [['card', card], ['page', page]] as const) {
+      assert.strictEqual(out.parking, undefined, `vehicle ${label} carries its parking`)
+      const json = JSON.stringify(out)
+      ;['Parking Gombe', 'parking-gombe', '507f1f77bcf86cd799439022', 'boulevard du 30 Juin', '810009999', '-4.3051', 'Lun–Sam'].forEach((secret) =>
+         assert.ok(!json.includes(secret), `vehicle ${label} gives the parking away (${secret}) — ${json}`)
+      )
+      assert.strictEqual(out.city, 'Kinshasa', `vehicle ${label} lost its town`)
+   }
    assert.strictEqual(card.sellPrice.CDF, 88_350_000, 'lost the price')
    assert.strictEqual(card.promotion.discountPercent, 7, 'lost the promotion')
    assert.strictEqual(card.title, 'Toyota Hilux 2020', 'no title: make model year')
    assert.deepStrictEqual(card.cardSpecs.map((s: any) => s.value), [{ fr: 'Manuelle', en: 'Manual' }, '2800'])
    assert.deepStrictEqual(page.accessories.map((a: any) => a.has), [true, false], 'every active accessory, ticked or not')
    assert.strictEqual(page.availability, 'AVAILABLE')
-})
-
-check('presentParkings hides the supplier and the office fields', () => {
-   const [out]: any = presentParkings([(saleVehicle() as any).parking])
-   assertNoFields('presentParkings', out, [...NEVER_ANYWHERE, ...NEVER_PUBLIC, 'status', 'createdBy'])
-   assert.strictEqual(out.slug, 'parking-gombe')
 })
 
 check('presentOrder: a vehicle line has its stock reference, the order its pickup parking, no cost', () => {
@@ -531,6 +535,81 @@ check('presentVisaApplication (admin): the passport masked, no storage key, no c
    // And an application's diff in the audit log.
    const { __testRedact } = require('../services/auditLog.service')
    assert.ok(!JSON.stringify(__testRedact({ passportNumber: 'OP1234567' })).includes('OP1234567'), 'a passport number reached the audit diff')
+})
+
+/** A candidate profile stuffed with what a recruiter may never see. */
+const poisonedCandidate = () =>
+   poisoned({
+      firstName: 'Aline',
+      lastName: 'Kabila',
+      phone: '+243810000042',
+      email: 'leak@example.com',
+      customer: { _id: 'c0ffeec0ffeec0ffeec0ffee', password: 'LEAKED-HASH' },
+      title: 'Ingénieure des mines',
+      references: [{ _id: 'r1', name: 'LEAKED-REF', relationship: 'Boss', phone: '+243899999999', email: 'ref@example.com' }],
+      blacklist: [{ _id: 'b1', company: 'p1', reason: 'LEAKED-BLACKLIST', by: 'LEAKED@office' }],
+      internalNotes: 'LEAKED-NOTE',
+      documents: ['DIPLOMA', 'ACADEMIC_CERTIFICATE', 'SERVICE_CERTIFICATE', 'CV', 'ID', 'OTHER'].map((kind, i) => ({
+         _id: `d${i}`,
+         kind,
+         title: kind,
+         fileName: `${kind}.pdf`,
+         storageKey: `private/candidates/LEAKED/${kind}.pdf`,
+         uploadedBy: 'CUSTOMER',
+      })),
+   })
+
+check('presentRecruiterCandidate: no phone, e-mail, references, notes, blacklist, storage key, or CV / ID / OTHER files', () => {
+   const out: any = presentRecruiterCandidate(poisonedCandidate())
+   assertNoFields('presentRecruiterCandidate', out, [...NEVER_ANYWHERE, ...NEVER_PUBLIC, 'phone', 'email', 'references', 'blacklist', 'customer', 'id'])
+   const json = JSON.stringify(out)
+   for (const v of ['+243810000042', 'leak@example.com', 'LEAKED-REF', '+243899999999', 'LEAKED-BLACKLIST', 'LEAKED-NOTE', 'storageKey', 'private/candidates', 'c0ffee']) {
+      assert.ok(!json.includes(v), `a recruiter would see ${v}`)
+   }
+   assert.deepStrictEqual(out.documents.map((d: any) => d.kind), ['DIPLOMA', 'ACADEMIC_CERTIFICATE', 'SERVICE_CERTIFICATE'])
+   assert.strictEqual(out.firstName, 'Aline', 'lost the name a recruiter does see')
+})
+
+check('presentPublicPosting: the company only when the office shows it; never the notes or who created it', () => {
+   const posting = (showCompanyName: boolean) =>
+      poisoned({
+         reference: 'JOB-2611-0001',
+         title: 'Géologue',
+         status: 'FILLED',
+         company: { _id: 'p1', name: 'Kibali Gold', logo: '/uploads/partners/x.png', phone: '+243800000000', email: 'hr@kibali.example' },
+         companyName: 'Kibali Gold',
+         companyType: { fr: 'Entreprise minière' },
+         showCompanyName,
+         createdBy: { kind: 'RECRUITER', customer: 'c0ffeec0ffeec0ffeec0ffee', adminEmail: 'LEAKED@office' },
+         internalNotes: 'LEAKED-NOTE',
+         rejection: { reason: 'LEAKED-REJECTION', by: 'LEAKED@office' },
+         timeline: [{ event: 'NOTE', detail: 'LEAKED', actor: 'LEAKED@office' }],
+      })
+   const hidden: any = asClient(true, () => presentPublicPosting(posting(false)))
+   assertNoFields('presentPublicPosting', hidden, [...NEVER_ANYWHERE, ...NEVER_PUBLIC, 'company', 'companyName', 'createdBy', 'rejection', 'timeline'])
+   assert.ok(!JSON.stringify(hidden).includes('Kibali'), 'the company name reached a posting that hides it')
+   assert.strictEqual(hidden.status, 'CLOSED', 'a filled posting is closed to the public')
+   const shown: any = asClient(true, () => presentPublicPosting(posting(true)))
+   assert.deepStrictEqual(shown.company, { name: 'Kibali Gold', logo: '/uploads/partners/x.png' })
+})
+
+check('presentMyApplication: the candidate never sees scores, comments, commission or office notes', () => {
+   const out: any = asClient(true, () =>
+      presentMyApplication(
+         poisoned({
+            stage: 'OFFER_SENT',
+            evaluations: [{ score: 87, comment: 'LEAKED-COMMENT', by: { name: 'LEAKED-EVALUATOR' } }],
+            placement: { commission: { mode: 'PERCENT', percent: 12 }, notes: 'LEAKED-PLACEMENT' },
+            offer: { compensation: { CDF: 2_000_000 }, period: 'MONTH', sentAt: new Date() },
+            closedReason: 'LEAKED-REASON',
+            timeline: [{ event: 'APPLIED', at: new Date() }, { event: 'NOTE', detail: 'LEAKED-NOTE', actor: 'LEAKED@office' }, { event: 'OFFER_SENT', at: new Date() }],
+         })
+      )
+   )
+   const json = JSON.stringify(out)
+   for (const v of ['LEAKED', 'evaluations', 'placement', 'commission', 'score', 'internal', 'SHORTLISTED', 'OFFER_SENT']) assert.ok(!json.includes(v), `a candidate would see ${v}`)
+   assert.strictEqual(out.status, 'OFFER')
+   assert.deepStrictEqual(out.timeline.map((t: any) => t.status), ['RECEIVED', 'OFFER'])
 })
 
 console.log('\nTexts per language and translated words (2026-10-31)')
@@ -751,7 +830,7 @@ check('presentMapItems: a name, a pin and a photo, never a price, cost, supplier
       })
    const out: any[] = presentMapItems([
       { kind: 'HOTEL', doc: place({}) },
-      { kind: 'PARKING', doc: place({}), vehicleCount: 2 },
+      { kind: 'RESTAURANT', doc: place({}) },
       { kind: 'PROPERTY', doc: place({ name: undefined, title: { fr: 'Villa' } }) },
    ])
    assert.strictEqual(out.length, 3)
@@ -759,6 +838,7 @@ check('presentMapItems: a name, a pin and a photo, never a price, cost, supplier
       assertNoFields('presentMapItems', item, [...NEVER_ANYWHERE, ...NEVER_PUBLIC, ...RAW_PROMOTION, 'sellPrice', 'phone', 'status', 'createdBy', 'vin', 'geo'])
       assert.ok(!/99000|120000|LEAKED/.test(JSON.stringify(item)), `presentMapItems leaked — ${JSON.stringify(item)}`)
    }
+   assert.ok(!(MAP_KINDS as readonly string[]).includes('PARKING'), 'the town map pins vehicle-sale parkings')
 })
 
 console.log('\nSurface separation (§14.3 rule 2)')

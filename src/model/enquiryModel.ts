@@ -178,6 +178,12 @@ export const NOTIFICATION_EVENTS = {
    VISA_APPROVED: 'VISA_APPROVED',
    VISA_REFUSED: 'VISA_REFUSED',
    VISA_CANCELLED: 'VISA_CANCELLED',
+   /** Recruitment (2026-11-27), push only: to the candidate, then to the recruiter. */
+   JOB_APPLICATION_RECEIVED: 'JOB_APPLICATION_RECEIVED',
+   JOB_APPLICATION_STATUS: 'JOB_APPLICATION_STATUS',
+   RECRUITER_STATUS: 'RECRUITER_STATUS',
+   JOB_POSTING_STATUS: 'JOB_POSTING_STATUS',
+   JOB_CANDIDATES_TO_EVALUATE: 'JOB_CANDIDATES_TO_EVALUATE',
 } as const
 
 /** §11: a documented variable list, validated on save. */
@@ -212,6 +218,10 @@ export const TEMPLATE_VARIABLES = [
    'visa_country',
    'appointment_date',
    'appointment_place',
+   /** Recruitment: the posting's title and reference, and the status in the reader's words. */
+   'job_title',
+   'job_ref',
+   'job_status',
 ] as const
 
 /**

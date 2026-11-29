@@ -48,6 +48,7 @@ import { Restaurant } from '../model/restaurantModel'
 import { TransferPlace } from '../model/transferPlaceModel'
 import { Parking } from '../model/vehicleSaleModel'
 import { syncTransferPlaces } from '../services/transfers/placeSync'
+import { listPlaces, nameMapPoint } from '../controllers/public/transferController'
 
 let failures = 0
 const check = async (name: string, fn: () => void | Promise<void>) => {
@@ -521,6 +522,35 @@ const main = async () => {
       assert.strictEqual(ops[0].updateOne.upsert, true)
       assert.ok(!('isActive' in ops[0].updateOne.update.$set), "the office's on/off is not overwritten")
       assert.deepStrictEqual(deleted, { _id: { $in: ['drop'] } }, 'a place whose record left the catalogue goes')
+   })
+   await check("a customer is never offered a parking's place: not in the list, not as a map point's name (2026-11-27)", async () => {
+      delete process.env.MAPTILER_KEY // no provider: an unnamed point answers null, never a network call
+      const place = (fr: string, kind: string, lat: number, source?: string) => ({
+         _id: new Types.ObjectId(), city: 'Kinshasa', name: { fr }, kind, lat, lng: 15.32, isActive: true,
+         ...(source ? { source: { kind: source, id: new Types.ObjectId() } } : {}),
+      })
+      const parking = place('Parking Gombe', 'PARKING', -4.32, 'PARKING')
+      const hotel = place('Hôtel Memling', 'HOTEL', -4.3205, 'HOTEL')
+      const own = place('Gare centrale', 'STATION', -4.33)
+      let rows = [parking, hotel, own]
+      const offered = (q: any) => rows.filter((p: any) => q['source.kind']?.$ne !== (p.source?.kind ?? null) && p.isActive === q.isActive)
+      ;(TransferPlace as any).find = (q: any) => {
+         const hits = offered(q)
+         return { sort: () => ({ limit: async () => hits }), limit: async () => hits }
+      }
+      const answer = (handler: any, query: Record<string, string>) =>
+         new Promise<any>((resolve) => {
+            const res: any = { set: () => res, status: () => res, json: resolve }
+            handler({ query, params: {}, body: {}, headers: {} }, res, resolve)
+         })
+      const listed = await answer(listPlaces, { city: 'Kinshasa' })
+      assert.deepStrictEqual(listed.items.map((p: any) => p.name.fr ?? p.name).sort(), ['Gare centrale', 'Hôtel Memling'])
+      // The parking is the closest to the point: the hotel 55 m away names it instead.
+      const named = await answer(nameMapPoint, { lat: '-4.32', lng: '15.32' })
+      assert.strictEqual(named.item?.name?.fr, 'Hôtel Memling', JSON.stringify(named))
+      rows = [parking]
+      const alone = await answer(nameMapPoint, { lat: '-4.32', lng: '15.32' })
+      assert.ok(!JSON.stringify(alone).includes('Parking'), `a map point was named after a parking — ${JSON.stringify(alone)}`)
    })
 
    console.log(failures === 0 ? '\nAll transfer checks passed.\n' : `\n${failures} transfer check(s) FAILED.\n`)

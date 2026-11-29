@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express'
 import { isValidObjectId } from 'mongoose'
 
+import { CompanyType, JobPosting, Recruiter } from '../../model/jobModel'
 import { IPartner, Partner } from '../../model/partnerModel'
 import { createDoc, deleteDoc, updateDoc } from '../../services/adminCrud.service'
 import AppError from '../../utils/appError'
@@ -19,7 +20,20 @@ import { sendResponse } from '../../utils/response'
 const ENTITY = 'Partner'
 /** Where the logos are stored: the upload route pins it, the save checks it. */
 const LOGO_FOLDER = 'partners'
-const EDITABLE = ['name', 'logo', 'website', 'sortOrder', 'isActive'] as const
+const EDITABLE = [
+   'name',
+   'logo',
+   'website',
+   'sortOrder',
+   'isActive',
+   // Recruitment (2026-11-27).
+   'companyType',
+   'recruits',
+   'showOnHomepage',
+   'phone',
+   'email',
+   'address',
+] as const
 
 const partnerFields: FieldMap<IPartner> = {
    id: (p) => p._id.toString(),
@@ -28,6 +42,12 @@ const partnerFields: FieldMap<IPartner> = {
    website: (p) => p.website,
    sortOrder: (p) => p.sortOrder,
    isActive: (p) => p.isActive,
+   companyType: (p) => (p.companyType ? String((p.companyType as any)._id ?? p.companyType) : null),
+   recruits: (p) => Boolean(p.recruits),
+   showOnHomepage: (p) => p.showOnHomepage !== false,
+   phone: (p) => p.phone ?? '',
+   email: (p) => p.email ?? '',
+   address: (p) => p.address ?? '',
    version: (p) => (p as any).__v,
    updatedAt: (p) => p.updatedAt,
 }
@@ -73,6 +93,31 @@ export const checkPartner = (body: Record<string, any>) => {
       body.sortOrder = order
    }
    if (body.isActive !== undefined) body.isActive = Boolean(body.isActive)
+   // Recruitment: the company type is picked from the list (checked against it by the caller); the contacts are the office's.
+   if (body.companyType !== undefined) {
+      if (body.companyType === null || body.companyType === '') body.companyType = null
+      else if (!isValidObjectId(String(body.companyType))) throw new AppError('Company type: choose one from the list', 400)
+   }
+   if (body.recruits !== undefined) body.recruits = Boolean(body.recruits)
+   if (body.showOnHomepage !== undefined) body.showOnHomepage = Boolean(body.showOnHomepage)
+   for (const [field, label, max] of [
+      ['phone', 'Phone', 40],
+      ['email', 'E-mail', 200],
+      ['address', 'Address', 300],
+   ] as const) {
+      if (body[field] === undefined) continue
+      const v = typeof body[field] === 'string' ? body[field].replace(/\0/g, '').trim() : body[field] === null ? '' : undefined
+      if (v === undefined || v.length > max) throw new AppError(`${label}: text of ${max} characters at most`, 400)
+      body[field] = v
+   }
+   if (body.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.email)) throw new AppError('E-mail: that address is not valid', 400)
+}
+
+/** The company type, when one is set, must be in the list. */
+const checkCompanyType = async (body: Record<string, any>) => {
+   if (body.companyType && !(await CompanyType.exists({ _id: body.companyType }))) {
+      throw new AppError('Company type: choose one from the list', 400)
+   }
 }
 
 /** GET /partners — the whole list, in the website's order: a few dozen, never thousands. */
@@ -90,6 +135,7 @@ export const createPartner = catchAsync(async (req: Request, res: Response) => {
    body.name ??= ''
    body.logo ??= ''
    checkPartner(body)
+   await checkCompanyType(body)
    const partner = await createDoc<IPartner>(req, Partner, body, { entityType: ENTITY })
    return sendResponse(res, 201, 'Partner added', { partner: present(partner, partnerFields) })
 })
@@ -97,6 +143,7 @@ export const createPartner = catchAsync(async (req: Request, res: Response) => {
 export const updatePartner = catchAsync(async (req: Request, res: Response) => {
    const body = pick(req.body, EDITABLE)
    checkPartner(body)
+   await checkCompanyType(body)
    const partner = await updateDoc<IPartner>(req, Partner, req.params.id, body, {
       entityType: ENTITY,
    })
@@ -107,6 +154,9 @@ export const updatePartner = catchAsync(async (req: Request, res: Response) => {
 export const deletePartner = catchAsync(
    async (req: Request, res: Response, next: NextFunction) => {
       if (!isValidObjectId(req.params.id)) return next(new AppError('Partner not found', 404))
+      // Recruitment points at a partner: its postings and recruiters keep it.
+      const used = (await JobPosting.countDocuments({ company: req.params.id })) + (await Recruiter.countDocuments({ company: req.params.id }))
+      if (used) return next(new AppError(`${used} job posting(s) or recruiter(s) belong to this company. Switch it off instead.`, 409, 'IN_USE'))
       await deleteDoc(req, Partner, { _id: req.params.id }, { entityType: ENTITY })
       return sendResponse(res, 200, 'Partner deleted', {})
    }

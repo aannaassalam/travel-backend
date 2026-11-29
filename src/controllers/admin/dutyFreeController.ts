@@ -19,6 +19,8 @@ import {
    IDutyFreePoint,
    IDutyFreeProduct,
    IDutyFreeShop,
+   inCategory,
+   shopCategories,
 } from '../../model/dutyFreeModel'
 import { baseAmount, parseFee, parseMoney } from '../../model/shared.schema'
 import {
@@ -73,12 +75,14 @@ const categoryInput = (raw: any, creating: boolean) => {
 }
 
 export const listCategories = catchAsync(async (_req: Request, res: Response) => {
-   const [items, used] = await Promise.all([
+   const [items, all] = await Promise.all([
       DutyFreeCategory.find().sort({ sortOrder: 1, 'name.fr': 1 }).limit(500),
       // Every shop, one archived before too: it reads as inactive, and still names the category.
-      DutyFreeShop.aggregate([{ $group: { _id: '$category', n: { $sum: 1 } } }]),
+      // ponytail: counted here over every shop; a $group on the database once there are thousands.
+      DutyFreeShop.find().select('categories category').lean(),
    ])
-   const shops = new Map(used.map((r: any) => [String(r._id), r.n as number]))
+   const shops = new Map<string, number>()
+   for (const s of all) for (const c of shopCategories(s)) shops.set(String(c), (shops.get(String(c)) ?? 0) + 1)
    return sendResponse(res, 200, 'OK', {
       items: items.map((c) => ({ ...presentDutyFreeCategory(c), shopCount: shops.get(String(c._id)) ?? 0 })),
    })
@@ -104,7 +108,7 @@ export const updateCategory = catchAsync(async (req: Request, res: Response) => 
 /** Refused while a shop is in it (archived ones too: they still name it). */
 export const deleteCategory = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
    if (!isValidObjectId(req.params.id)) return next(notFound(ENTITY.CATEGORY))
-   const count = await DutyFreeShop.countDocuments({ category: req.params.id })
+   const count = await DutyFreeShop.countDocuments(inCategory(req.params.id))
    if (count) {
       throw new AppError(
          `${count} shop${count === 1 ? ' is' : 's are'} in this category. Move ${count === 1 ? 'it' : 'them'} first.`,
@@ -177,12 +181,16 @@ const shopInput = async (raw: any, creating: boolean) => {
    const body: Record<string, any> = {}
    if (creating || raw.name !== undefined) body.name = localizedIn(raw.name, 'Name', 120, true)
    if (raw.description !== undefined) body.description = localizedIn(raw.description, 'Description', 4000)
-   if (creating || raw.category !== undefined) {
-      const id = String(raw.category ?? '')
-      if (!isValidObjectId(id) || !(await DutyFreeCategory.exists({ _id: id }))) {
-         throw new AppError('Category: choose it from the list', 400)
-      }
-      body.category = id
+   // One or more (2026-11-27). A page still open from before sends its one `category`.
+   const asked = raw.categories ?? (raw.category !== undefined ? [raw.category] : undefined)
+   if (creating || asked !== undefined) {
+      const ids = [...new Set((Array.isArray(asked) ? asked : []).map(String))]
+      const known = ids.length && ids.length <= 50 && ids.every((id) => isValidObjectId(id))
+         ? await DutyFreeCategory.countDocuments({ _id: { $in: ids } })
+         : 0
+      if (!ids.length || known !== ids.length) throw new AppError('Categories: choose at least one from the list', 400)
+      // Saving them drops a legacy single `category` (the model's pre-save).
+      body.categories = ids
    }
    if (creating || raw.city !== undefined) body.city = text(raw.city, 'Town', 80, true)
    if (raw.address !== undefined) body.address = text(raw.address, 'Address', 300)
@@ -206,11 +214,12 @@ export const listShops = catchAsync(async (req: Request, res: Response) => {
    const { status, city, category } = req.query
    const filter: Record<string, any> = listStatusFilter(status)
    if (city) filter.city = String(city)
-   if (category && isValidObjectId(category)) filter.category = String(category)
+   const and: Record<string, unknown>[] = []
+   if (category && isValidObjectId(category)) and.push(inCategory(String(category)))
    const rx = searchRx(req.query.q)
-   if (rx) filter.$or = [...LOCALES.map((l) => ({ [`name.${l}`]: rx })), { city: rx }, { slug: rx }]
+   if (rx) and.push({ $or: [...LOCALES.map((l) => ({ [`name.${l}`]: rx })), { city: rx }, { slug: rx }] })
+   if (and.length) filter.$and = and
    const { items, ...paging } = await paginate<IDutyFreeShop>(DutyFreeShop, filter, req, {
-      populate: 'category',
       ...sortBy(req.query.sort, { name: 'name.fr', city: 'city', status: 'status', updated: 'updatedAt' }),
    })
    const counts = await productCounts(items.map((s) => s._id))
@@ -222,7 +231,7 @@ export const listShops = catchAsync(async (req: Request, res: Response) => {
 
 /** The shop with its products: the edit screen is one page. */
 export const getShop = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-   const shop = isValidObjectId(req.params.id) ? await DutyFreeShop.findById(req.params.id).populate('category') : null
+   const shop = isValidObjectId(req.params.id) ? await DutyFreeShop.findById(req.params.id) : null
    if (!shop) return next(notFound(ENTITY.SHOP))
    const products = await DutyFreeProduct.find({ shop: shop._id }).sort({ sortOrder: 1, createdAt: 1 })
    return sendResponse(res, 200, 'OK', {

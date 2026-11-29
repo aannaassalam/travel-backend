@@ -10,9 +10,10 @@ import assert from 'assert'
 import { Types } from 'mongoose'
 
 import { createOrder } from '../controllers/public/orderController'
-import { listPoints } from '../controllers/public/dutyFreeController'
+import { listCategories as listPublicCategories, listPoints, listProducts } from '../controllers/public/dutyFreeController'
 import { suppliersOf } from '../controllers/admin/orderController'
 import { createPoint, createShop } from '../controllers/admin/dutyFreeController'
+import { presentDutyFreeShop } from '../dto/admin/dutyFree.dto'
 import { presentOrder as presentAdminOrder } from '../dto/admin/order.dto'
 import { presentDutyFreeProducts } from '../dto/public/dutyFree.dto'
 import AuditLog from '../model/auditLogModel'
@@ -288,10 +289,77 @@ const main = async () => {
       assert.strictEqual(ok.point.needsAddress, true)
    })
 
-   await run('a shop needs a category from the list', async () => {
-      ;(DutyFreeCategory as any).exists = async () => null
-      const out = await call(createShop, { body: { name: { fr: 'Boutique' }, city: 'Kinshasa', category: String(id()) }, admin: { _id: id() } })
-      assert.strictEqual(out.statusCode, 400)
+   await run('a shop needs at least one category, every one from the list', async () => {
+      const known = String(id())
+      ;(DutyFreeCategory as any).countDocuments = async (q: any) => q._id.$in.filter((c: string) => c === known).length
+      for (const body of [{ categories: [String(id())] }, { categories: [known, String(id())] }, { categories: [] }, {}, { category: String(id()) }]) {
+         const out = await call(createShop, { body: { name: { fr: 'Boutique' }, city: 'Kinshasa', ...body }, admin: { _id: id() } })
+         assert.strictEqual(out.statusCode, 400, JSON.stringify(body))
+      }
+   })
+
+   console.log('\nA shop in several categories (2026-11-27)')
+
+   const perfumes = { _id: id(), slug: 'parfums', name: { fr: 'Parfums' }, isActive: true, sortOrder: 0 }
+   const drinks = { _id: id(), slug: 'alcools', name: { fr: 'Alcools' }, isActive: true, sortOrder: 1 }
+   const sweets = { _id: id(), slug: 'chocolats', name: { fr: 'Chocolats' }, isActive: true, sortOrder: 2 }
+   const cats = [perfumes, drinks, sweets]
+   const both = { ...shopA, _id: id(), slug: 'both', categories: [perfumes._id, drinks._id] }
+   // From before: one `category`, no `categories` — never migrated on a live database.
+   const legacy = { ...shopB, _id: id(), slug: 'legacy', category: drinks._id }
+   const browsed = [both, legacy, { ...closed, categories: [sweets._id] }]
+   const giftSet = product(both, 70_000)
+   const rum = product(legacy, 45_000)
+   const wares = [giftSet, rum, product(closed, 10_000)]
+   /** Equality (an array field matching one of its values), `$in` and `$or`: what these handlers ask. */
+   const fits = (doc: any, q: any): boolean =>
+      Object.entries(q ?? {}).every(([k, v]: [string, any]) => {
+         if (k === '$or') return v.some((sub: any) => fits(doc, sub))
+         const value = doc[k]
+         const has = (x: unknown) => (Array.isArray(value) ? value.map(String).includes(String(x)) : String(value) === String(x))
+         if (v && typeof v === 'object' && '$in' in v) return v.$in.some(has)
+         return value !== undefined && has(v)
+      })
+   const stubCatalogue = () => {
+      ;(DutyFreeCategory as any).findOne = (q: any) => ({ lean: async () => cats.find((c) => c.slug === q.slug) ?? null })
+      ;(DutyFreeCategory as any).find = () => ({ sort: () => ({ limit: () => ({ lean: async () => cats }) }) })
+      ;(DutyFreeShop as any).find = (q: any) => ({ select: () => ({ lean: async () => browsed.filter((sh) => fits(sh, q)) }) })
+      ;(DutyFreeProduct as any).find = (q: any) => ({
+         sort: () => ({ skip: () => ({ limit: () => ({ lean: async () => wares.filter((w) => fits(w, q)) }) }) }),
+      })
+      ;(DutyFreeProduct as any).countDocuments = async (q: any) => wares.filter((w) => fits(w, q)).length
+      ;(DutyFreeProduct as any).aggregate = async (pipeline: any[]) => {
+         const hits = wares.filter((w) => fits(w, pipeline[0].$match))
+         return [...new Set(hits.map((w) => String(w.shop)))].map((shop) => ({ _id: shop, n: hits.filter((w) => String(w.shop) === shop).length }))
+      }
+   }
+   const inCategory = async (slug: string) =>
+      (await call(listProducts, { query: { category: slug } })).items.map((p: any) => p.name.fr).sort()
+
+   await run("its products are listed under each of its categories; a legacy shop's under its one category", async () => {
+      stubCatalogue()
+      assert.deepStrictEqual(await inCategory('parfums'), ['Produit 70000'])
+      assert.deepStrictEqual(await inCategory('alcools'), ['Produit 45000', 'Produit 70000'])
+      assert.deepStrictEqual(await inCategory('chocolats'), [], "an unpublished shop's products are listed")
+   })
+
+   await run('the category list counts a product once under each of its shop\'s categories', async () => {
+      stubCatalogue()
+      const out = await call(listPublicCategories, {})
+      assert.deepStrictEqual(
+         out.items.map((c: any) => [c.slug, c.productCount]),
+         [['parfums', 1], ['alcools', 2]],
+         'a category with only an unpublished shop is listed, or a count is off'
+      )
+   })
+
+   await run('the panel reads a legacy shop as a list of one, and a saved shop as its list', async () => {
+      const read: any = presentDutyFreeShop(DutyFreeShop.hydrate({ ...legacy }))
+      assert.deepStrictEqual(read.categories, [String(drinks._id)])
+      const many: any = presentDutyFreeShop(DutyFreeShop.hydrate({ ...both }))
+      assert.deepStrictEqual(many.categories, [String(perfumes._id), String(drinks._id)])
+      assert.deepStrictEqual(DutyFreeShop.hydrate({ ...legacy, categories: [] }).publishBlockers(), [], 'a legacy shop cannot be published')
+      assert.ok(DutyFreeShop.hydrate({ ...shopA }).publishBlockers().some((b) => /category/.test(b)), 'a shop with no category can be published')
    })
 
    console.log(failures === 0 ? '\nAll Duty Free checks passed.\n' : `\n${failures} Duty Free check(s) FAILED.\n`)

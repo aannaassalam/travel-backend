@@ -9,7 +9,14 @@ import {
    presentDutyFreeProducts,
 } from '../../dto/public/dutyFree.dto'
 import { livePromotionClauses } from '../../model/listingModel'
-import { DutyFreeCategory, DutyFreePoint, DutyFreeProduct, DutyFreeShop } from '../../model/dutyFreeModel'
+import {
+   DutyFreeCategory,
+   DutyFreePoint,
+   DutyFreeProduct,
+   DutyFreeShop,
+   inCategory,
+   shopCategories,
+} from '../../model/dutyFreeModel'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
@@ -17,8 +24,9 @@ import { pageInfo, pageOf } from './catalogueController'
 
 /**
  * Duty Free, public: customers browse categories, not shops. A category lists
- * the published products of every published shop in it. Only PUBLISHED shops
- * and products are ever seen.
+ * the published products of every published shop in it — a shop in several
+ * categories under each, a shop from before 2026-11-27 under its one
+ * `category`. Only PUBLISHED shops and products are ever seen.
  */
 
 const PUBLISHED = LISTING_STATUS.PUBLISHED
@@ -35,7 +43,7 @@ const listOf = (raw: unknown, max: number) =>
 
 /** GET /duty-free/categories — active categories with at least one product on sale, in the office's order. */
 export const listCategories = catchAsync(async (_req: Request, res: Response) => {
-   const shops = await DutyFreeShop.find({ status: PUBLISHED }).select('category').lean()
+   const shops = await DutyFreeShop.find({ status: PUBLISHED }).select('categories category').lean()
    const rows = await DutyFreeProduct.aggregate([
       { $match: { shop: { $in: shops.map((s) => s._id) }, status: PUBLISHED } },
       { $group: { _id: '$shop', n: { $sum: 1 } } },
@@ -43,8 +51,9 @@ export const listCategories = catchAsync(async (_req: Request, res: Response) =>
    const byShop = new Map(rows.map((r: any) => [String(r._id), r.n as number]))
    const counts = new Map<string, number>()
    for (const s of shops) {
-      const key = String(s.category)
-      counts.set(key, (counts.get(key) ?? 0) + (byShop.get(String(s._id)) ?? 0))
+      for (const c of new Set(shopCategories(s).map(String))) {
+         counts.set(c, (counts.get(c) ?? 0) + (byShop.get(String(s._id)) ?? 0))
+      }
    }
    const categories = await DutyFreeCategory.find({ isActive: true }).sort({ sortOrder: 1, 'name.fr': 1 }).limit(200).lean()
    const items = categories
@@ -61,7 +70,7 @@ export const listCategories = catchAsync(async (_req: Request, res: Response) =>
  * the promotions list.
  */
 export const listProducts = catchAsync(async (req: Request, res: Response) => {
-   const shopFilter: Record<string, unknown> = { status: PUBLISHED }
+   let shopFilter: Record<string, unknown> = { status: PUBLISHED }
    const wanted = typeof req.query.category === 'string' ? req.query.category.trim().slice(0, 80) : ''
    let category = null
    if (wanted) {
@@ -70,7 +79,7 @@ export const listProducts = catchAsync(async (req: Request, res: Response) => {
          ...(isValidObjectId(wanted) ? { $or: [{ _id: wanted }, { slug: wanted.toLowerCase() }] } : { slug: wanted.toLowerCase() }),
       }).lean()
       if (!category) throw new AppError('Category not found', 404)
-      shopFilter.category = category._id
+      shopFilter = { ...shopFilter, ...inCategory(category._id) }
    }
    const shops = await DutyFreeShop.find(shopFilter).select('name slug city processingFee').lean()
    const shopById = new Map(shops.map((s) => [String(s._id), s]))

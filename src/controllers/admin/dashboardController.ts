@@ -17,6 +17,7 @@ import { Restaurant } from '../../model/restaurantModel'
 import { DutyFreeShop } from '../../model/dutyFreeModel'
 import { getSettings } from '../../model/settingsModel'
 import { VisaApplication } from '../../model/visaModel'
+import { JobPosting, Recruiter } from '../../model/jobModel'
 import { visaToReviewFilter } from '../../services/visa.service'
 import { pendingCompletionFilter, pendingDocumentFilter } from '../../services/orders/orderStage'
 import { currentRates } from '../../services/fx.service'
@@ -256,6 +257,9 @@ export const getDashboard = catchAsync(
             reversedPayments,
             // E-Visa: new applications, and those the customer just sent documents to.
             visaToReview: await VisaApplication.countDocuments(visaToReviewFilter()),
+            // Recruitment: postings recruiters sent, and recruiter requests, waiting for the office.
+            jobsToApprove: await JobPosting.countDocuments({ status: 'PENDING_APPROVAL' }),
+            recruitersToApprove: await Recruiter.countDocuments({ status: 'PENDING' }),
          },
          inventory: {
             published: countStatus(LISTING_STATUS.PUBLISHED),

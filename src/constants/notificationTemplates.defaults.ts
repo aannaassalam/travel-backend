@@ -167,4 +167,40 @@ export const NOTIFICATION_TEMPLATE_DEFAULTS: { event: string; body: Localized }[
          en: 'Your visa application {{visa_ref}} has been cancelled.',
       },
    },
+   // Recruitment (2026-11-27): push only, never texted.
+   {
+      event: NOTIFICATION_EVENTS.JOB_APPLICATION_RECEIVED,
+      body: {
+         fr: 'Votre candidature pour « {{job_title}} » ({{job_ref}}) est bien reçue. Suivez-la dans Mes candidatures.',
+         en: 'Your application for "{{job_title}}" ({{job_ref}}) is received. Follow it in My applications.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.JOB_APPLICATION_STATUS,
+      body: {
+         fr: 'Votre candidature pour « {{job_title}} » ({{job_ref}}) : {{job_status}}.',
+         en: 'Your application for "{{job_title}}" ({{job_ref}}): {{job_status}}.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.RECRUITER_STATUS,
+      body: {
+         fr: 'Votre demande d’espace recruteur : {{job_status}}.',
+         en: 'Your recruiter account request: {{job_status}}.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.JOB_POSTING_STATUS,
+      body: {
+         fr: 'Votre offre « {{job_title}} » ({{job_ref}}) : {{job_status}}.',
+         en: 'Your job posting "{{job_title}}" ({{job_ref}}): {{job_status}}.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.JOB_CANDIDATES_TO_EVALUATE,
+      body: {
+         fr: 'De nouveaux candidats sont à évaluer pour « {{job_title}} » ({{job_ref}}).',
+         en: 'New candidates are waiting for your evaluation on "{{job_title}}" ({{job_ref}}).',
+      },
+   },
 ]

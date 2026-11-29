@@ -101,14 +101,7 @@ const main = async () => {
 
    await run('only published places with both coordinates, in the town asked for', async () => {
       const out = await call({ city: 'kinshasa' })
-      assert.deepStrictEqual(names(out), [
-         'Chez Ntemba',
-         'Hotel Fleuve',
-         'Hotel Spaced',
-         'Parking Empty',
-         'Parking Limete',
-         'Villa Gombe',
-      ])
+      assert.deepStrictEqual(names(out), ['Chez Ntemba', 'Hotel Fleuve', 'Hotel Spaced', 'Villa Gombe'])
       assert.strictEqual(asked.Hotel.status, 'PUBLISHED', 'the query itself asks for published only')
       assert.strictEqual(asked.Listing.vertical, 'PROPERTY', 'listings are properties only')
    })
@@ -125,20 +118,21 @@ const main = async () => {
    })
 
    await run('kinds narrow the answer; unknown kinds are ignored', async () => {
-      const out = await call({ city: 'Kinshasa', kinds: 'hotel, PARKING,ACTIVITY' })
-      assert.deepStrictEqual([...new Set(out.items.map((i: any) => i.kind))].sort(), ['HOTEL', 'PARKING'])
+      const out = await call({ city: 'Kinshasa', kinds: 'hotel, restaurant,ACTIVITY' })
+      assert.deepStrictEqual([...new Set(out.items.map((i: any) => i.kind))].sort(), ['HOTEL', 'RESTAURANT'])
       assert.deepStrictEqual((await call({ city: 'Kinshasa', kinds: 'ACTIVITY,CAR' })).items, [])
    })
 
-   await run('a parking carries its vehicles on sale', async () => {
-      const out = await call({ city: 'Kinshasa', kinds: 'PARKING' })
-      const byName = Object.fromEntries(out.items.map((i: any) => [i.name.fr, i.vehicleCount]))
-      assert.deepStrictEqual(byName, { 'Parking Limete': 3, 'Parking Empty': 0 })
+   await run('a vehicle-sale parking is never pinned, even when asked for (2026-11-27)', async () => {
+      assert.deepStrictEqual((await call({ city: 'Kinshasa', kinds: 'PARKING' })).items, [])
+      const all = JSON.stringify(await call({ city: 'Kinshasa' }))
+      assert.ok(!all.includes('Parking') && !all.includes('PARKING'), `a parking reached the map — ${all}`)
+      assert.strictEqual(asked.Parking, undefined, 'the map read the parkings')
    })
 
    await run('each item is exactly the public fields: no price, cost, supplier or contact', async () => {
       const out = await call({ city: 'Kinshasa' })
-      const allowed = new Set(['id', 'kind', 'name', 'slug', 'lat', 'lng', 'image', 'subtitle', 'vehicleCount'])
+      const allowed = new Set(['id', 'kind', 'name', 'slug', 'lat', 'lng', 'image', 'subtitle'])
       for (const item of out.items) {
          const extra = Object.keys(item).filter((k) => !allowed.has(k))
          assert.deepStrictEqual(extra, [], `${item.name.fr} carries ${extra}`)

@@ -5,13 +5,11 @@ import { Hotel } from '../../model/hotelModel'
 import { Listing } from '../../model/listingModel'
 import { Location } from '../../model/locationModel'
 import { Restaurant } from '../../model/restaurantModel'
-import { Parking } from '../../model/vehicleSaleModel'
 import { geoPoint } from '../../model/shared.schema'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
 import { sameName } from '../../utils/sameName'
-import { onSaleCounts } from './vehicleSaleController'
 
 /** ponytail: one town's places in one answer, 500 at most; page by kind if a town ever holds more. */
 const LIMIT = 500
@@ -19,10 +17,11 @@ const LIMIT = 500
 const PINNED = { 'geo.lat': { $type: 'number' }, 'geo.lng': { $type: 'number' } }
 
 /**
- * GET /api/v1/map/places?city=Kinshasa[&kinds=HOTEL,PARKING]
+ * GET /api/v1/map/places?city=Kinshasa[&kinds=HOTEL,RESTAURANT]
  *
- * The town map: every published hotel, restaurant, vehicle-sale parking and
- * property with a map position in that town, and the town centre. The town is
+ * The town map: every published hotel, restaurant and property with a map
+ * position in that town, and the town centre. Never a vehicle-sale parking
+ * (2026-11-27): its pin would give away where it is before an order does. The town is
  * matched whole in any case, as typed ("kinshasa "). Kinds outside MAP_KINDS
  * are ignored; none asked means all.
  */
@@ -41,19 +40,15 @@ export const mapPlaces = catchAsync(async (req: Request, res: Response) => {
    const load = (kind: MapKind, model: any, select = SELECT, extra = {}): Promise<any[]> =>
       kinds.includes(kind) ? model.find({ ...where, ...extra }).select(select).limit(LIMIT).lean() : Promise.resolve([])
 
-   const [town, hotels, restaurants, parkings, properties] = await Promise.all([
+   const [town, hotels, restaurants, properties] = await Promise.all([
       Location.findOne({ name: sameName(city), isActive: true }).select('name geo').lean(),
       load('HOTEL', Hotel),
       load('RESTAURANT', Restaurant),
-      load('PARKING', Parking),
       load('PROPERTY', Listing, 'title slug geo images', { vertical: VERTICALS.PROPERTY }),
    ])
-   const counts = parkings.length ? await onSaleCounts(parkings.map((p) => p._id)) : new Map<string, number>()
-
    const rows: MapSource[] = [
       ...hotels.map((doc) => ({ kind: 'HOTEL' as const, doc })),
       ...restaurants.map((doc) => ({ kind: 'RESTAURANT' as const, doc })),
-      ...parkings.map((doc) => ({ kind: 'PARKING' as const, doc, vehicleCount: counts.get(String(doc._id)) ?? 0 })),
       ...properties.map((doc) => ({ kind: 'PROPERTY' as const, doc })),
    ]
 

@@ -13,13 +13,7 @@ import {
    getRestaurant,
    searchRestaurants,
 } from '../../controllers/public/restaurantController'
-import {
-   getParking,
-   getVehicle,
-   listParkings,
-   searchVehicles,
-   vehicleFacets,
-} from '../../controllers/public/vehicleSaleController'
+import { getVehicle, searchVehicles, vehicleFacets } from '../../controllers/public/vehicleSaleController'
 import {
    getSiteContact,
    getSiteContentPublic,
@@ -141,8 +135,7 @@ const live: express.RequestHandler = (_req, res, next) => {
 router.get('/vehicles/:stockRef', live, getVehicle)
 // The town map: every place with a pin in one town. Limited and cached as a search.
 router.get('/map/places', searchLimiter, priced, mapPlaces)
-router.get('/parkings', cacheable(300), listParkings)
-router.get('/parkings/:slug', cacheable(300), getParking)
+// No public /parkings (2026-11-27): a parking is named only on the customer's order.
 
 /**
  * Legal text, authored in the admin's content section. Cached hard: it changes

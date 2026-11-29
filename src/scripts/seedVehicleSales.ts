@@ -179,8 +179,9 @@ const run = async () => {
          colour: c.colour,
          title: c.titleFr ? { fr: c.titleFr, en: c.titleFr } : undefined,
          description: {
-            fr: `${c.make} ${c.model} ${c.year}, ${c.km.toLocaleString('fr-FR')} km, entretien suivi. À voir au ${PARKINGS[c.parking].fr}.`,
-            en: `${c.make} ${c.model} ${c.year}, ${c.km.toLocaleString('en-GB')} km, full service history. See it at ${PARKINGS[c.parking].en}.`,
+            // No parking named: customers learn where it is once they order (2026-11-27).
+            fr: `${c.make} ${c.model} ${c.year}, ${c.km.toLocaleString('fr-FR')} km, entretien suivi.`,
+            en: `${c.make} ${c.model} ${c.year}, ${c.km.toLocaleString('en-GB')} km, full service history.`,
          },
          stockRef: await nextStockRef(),
          vin: `SEED${String(i + 1).padStart(13, '0')}`,

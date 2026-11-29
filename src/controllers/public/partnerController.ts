@@ -11,7 +11,8 @@ import { sendResponse } from '../../utils/response'
  * office's order, then by name. An empty list hides the section.
  */
 export const listPartners = catchAsync(async (_req: Request, res: Response) => {
-   const partners = await Partner.find({ isActive: true })
+   // A company added only for recruitment stays off the homepage (unset: on, as before).
+   const partners = await Partner.find({ isActive: true, showOnHomepage: { $ne: false } })
       .collation({ locale: 'fr', strength: 1 })
       .sort({ sortOrder: 1, name: 1 })
       .limit(200)

@@ -56,7 +56,7 @@ const readLimiter = rateLimit({
  * refused. The app sends no Origin.
  */
 const LOOPBACK = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/
-const ourOrigin: express.RequestHandler = (req, _res, next) => {
+export const ourOrigin: express.RequestHandler = (req, _res, next) => {
    const origin = req.get('Origin')
    const allowed = (process.env.ORIGIN || '').split(',').map((o) => o.trim()).filter(Boolean)
    if (!origin || allowed.includes(origin) || (process.env.NODE_ENV !== 'production' && LOOPBACK.test(origin))) return next()

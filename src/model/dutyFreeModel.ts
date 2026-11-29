@@ -3,8 +3,8 @@ import { LISTING_STATUS, ListingStatus } from '../constants/domain.constants'
 import { baseAmount, Localized, localizedField, Money, moneyField, videoField } from './shared.schema'
 
 /**
- * Duty Free (2026-11-06): shops the office buys from, each in one category,
- * selling products customers order for delivery to a point.
+ * Duty Free (2026-11-06): shops the office buys from, each in one or more
+ * categories (2026-11-27), selling products customers order for delivery to a point.
  *
  *   DutyFreeCategory  →  DutyFreeShop  →  DutyFreeProduct
  *   DutyFreePoint                          where an order is delivered
@@ -59,7 +59,14 @@ export interface IDutyFreeShop extends Document {
    name: Localized
    description: Localized
    slug: string
-   category: Types.ObjectId
+   /** At least one to publish; its products are listed under each. */
+   categories: Types.ObjectId[]
+   /**
+    * Before 2026-11-27 a shop had one category. Not migrated (live data waits
+    * for the owner's go-ahead): read through `shopCategories`, and dropped the
+    * first time the shop is saved with `categories`.
+    */
+   category?: Types.ObjectId
    city: string
    /** Where the office collects the products. */
    address: string
@@ -79,7 +86,8 @@ const shopSchema = new Schema<IDutyFreeShop>(
       name: localizedField({ required: true }),
       description: localizedField(),
       slug: { type: String, required: true, unique: true, lowercase: true },
-      category: { type: Schema.Types.ObjectId, ref: 'DutyFreeCategory', required: true, index: true },
+      categories: { type: [{ type: Schema.Types.ObjectId, ref: 'DutyFreeCategory' }], index: true },
+      category: { type: Schema.Types.ObjectId, ref: 'DutyFreeCategory', index: true },
       city: { type: String, default: '', trim: true, index: true },
       address: { type: String, default: '', trim: true },
       phone: { type: String, default: '', trim: true },
@@ -91,11 +99,23 @@ const shopSchema = new Schema<IDutyFreeShop>(
    { timestamps: true, optimisticConcurrency: true }
 )
 
+/** A shop's categories, a legacy single `category` read as a list of one. */
+export const shopCategories = (s: { categories?: unknown[]; category?: unknown }): any[] =>
+   s.categories?.length ? s.categories : s.category ? [s.category] : []
+
+/** Shops in a category, whether they list it in `categories` or (legacy) as their one `category`. */
+export const inCategory = (id: unknown) => ({ $or: [{ categories: id }, { category: id }] })
+
+// Saved with categories: the legacy single one goes (it would only disagree later).
+shopSchema.pre('save', function () {
+   if (this.categories?.length && this.category) this.set('category', undefined)
+})
+
 /** Server-side, as restaurants; "a published product" is checked by the publish route. */
 shopSchema.methods.publishBlockers = function (): string[] {
    const b: string[] = []
    if (!this.name?.fr) b.push('French name is required')
-   if (!this.category) b.push('Choose a category')
+   if (!shopCategories(this).length) b.push('Choose at least one category')
    if (!this.city) b.push('City is required')
    return b
 }

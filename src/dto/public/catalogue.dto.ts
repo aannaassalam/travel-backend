@@ -329,6 +329,8 @@ export const presentRestaurants = (r: RestaurantWithMenu[]) =>
  *
  * `costPrice`, `vin`, `reservedOrder`, `soldAt` and the parking's supplier have
  * no entry here and never will (§14.3 rule 3): the office's, not the public's.
+ * Nor does the parking (2026-11-27, the owner's call): only its town, until
+ * the customer has ordered — the order's `pickup` then names it.
  */
 
 type SpecDef = {
@@ -376,9 +378,9 @@ const vehicleCardFields: FieldMap<any> = {
    condition: (v) => v.condition,
    colour: (v) => v.colour || undefined,
    vehicleType: (v) => (v.vehicleType?.slug ? { slug: v.vehicleType.slug, name: localized(v.vehicleType.name) } : undefined),
-   // A vehicle's town is its parking's.
+   // A vehicle's town is its parking's. The parking itself (name, address,
+   // phone, position) is told only on the order, once the customer has ordered.
    city: (v) => v.parking?.city,
-   parking: (v) => (v.parking?._id ? { id: v.parking._id.toString(), slug: v.parking.slug, name: localized(v.parking.name) } : undefined),
    sellPrice: (v) => pickMoney(v.sellPrice),
    /** Once per order; absent when none. */
    processingFee: (v) => publicFee(v.processingFee),
@@ -391,22 +393,6 @@ const vehicleCardFields: FieldMap<any> = {
 }
 
 export const presentVehicleCards = (v: any[]) => presentList(v, vehicleCardFields)
-
-/** A parking as the vehicle page shows it, where the vehicle is collected. */
-const parkingBlock = (p: any) =>
-   p?._id
-      ? {
-           id: p._id.toString(),
-           slug: p.slug,
-           name: localized(p.name),
-           city: p.city,
-           address: p.address,
-           geo: geoPoint(p.geo),
-           phone: p.phone || undefined,
-           openingHours: textOut(p.openingHours, localized),
-           images: p.images ?? [],
-        }
-      : undefined
 
 /**
  * The vehicle page. `accessories`: every active accessory, in the office's
@@ -438,31 +424,6 @@ export const presentVehicleDetail = (v: any, accessories: any[]) =>
             }
          })
       },
-      parking: (x) => parkingBlock(x.parking),
       // RESERVED or SOLD still opens: the page says so and offers no order.
       availability: (x) => x.availability,
    })
-
-const parkingFields: FieldMap<any> = {
-   id: (p) => p._id.toString(),
-   slug: (p) => p.slug,
-   name: (p) => localized(p.name),
-   description: (p) => localized(p.description),
-   city: (p) => p.city,
-   address: (p) => p.address,
-   geo: (p) => geoPoint(p.geo),
-   phone: (p) => p.phone || undefined,
-   openingHours: (p) => textOut(p.openingHours, localized),
-   images: (p) => p.images ?? [],
-   // The types it holds, active ones, in the office's order.
-   vehicleTypes: (p) =>
-      ((p.vehicleTypes ?? []) as any[])
-         .filter((t) => t?.slug && t.isActive !== false)
-         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
-         .map((t) => ({ slug: t.slug, name: localized(t.name) })),
-   /** Vehicles on sale there now. */
-   vehicleCount: (p) => p.vehicleCount ?? 0,
-}
-
-export const presentParking = (p: any) => present(p, parkingFields)
-export const presentParkings = (p: any[]) => presentList(p, parkingFields)

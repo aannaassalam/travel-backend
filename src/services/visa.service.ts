@@ -227,7 +227,9 @@ export const sniffAll = (files: Express.Multer.File[]) =>
 export const storeVisaFiles = async (
    reference: string,
    files: { file: Express.Multer.File; mimeType: string; ext: string; kind: string }[],
-   uploadedBy: string
+   uploadedBy: string,
+   // Recruitment stores a candidate's files the same way, under candidates/<profileId>.
+   folder = `visas/${reference.toLowerCase()}`
 ) => {
    const docs: Record<string, any>[] = []
    try {
@@ -235,7 +237,7 @@ export const storeVisaFiles = async (
          const base = String(file.originalname || kind.toLowerCase()).replace(/\.[^.]*$/, '').slice(0, 100) || kind.toLowerCase()
          const stored = await storage().save(
             { buffer: file.buffer, originalName: `${base}${ext}`, mimeType, size: file.size },
-            { folder: `visas/${reference.toLowerCase()}`, visibility: 'private' }
+            { folder, visibility: 'private' }
          )
          docs.push({
             kind,

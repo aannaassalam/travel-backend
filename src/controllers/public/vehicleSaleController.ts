@@ -1,12 +1,7 @@
 import { Request, Response } from 'express'
 import { isValidObjectId } from 'mongoose'
 import { LISTING_STATUS, LOCALES } from '../../constants/domain.constants'
-import {
-   presentParking,
-   presentParkings,
-   presentVehicleCards,
-   presentVehicleDetail,
-} from '../../dto/public/catalogue.dto'
+import { presentVehicleCards, presentVehicleDetail } from '../../dto/public/catalogue.dto'
 import { toLocalized } from '../../model/shared.schema'
 import {
    Parking,
@@ -23,8 +18,9 @@ import { sendResponse } from '../../utils/response'
 import { pageInfo, pageOf } from './catalogueController'
 
 /**
- * Vehicles for sale, public: the deep search, its facets, the vehicle page and
- * the parkings. Only PUBLISHED vehicles of PUBLISHED parkings; the search and
+ * Vehicles for sale, public: the deep search, its facets and the vehicle page.
+ * No parking is named, placed or listed before an order — only its town
+ * (2026-11-27); `?parking=<id>` still narrows the search. Only PUBLISHED vehicles of PUBLISHED parkings; the search and
  * the facets only AVAILABLE ones, while a reserved or sold vehicle's page still
  * opens (it says so and cannot be ordered). Every parameter is named and
  * parsed here — no filter language reaches the database.
@@ -153,7 +149,7 @@ const SORTS: Record<string, Record<string, 1 | -1>> = {
 
 /** What a card needs alongside the vehicle. */
 const withCardRefs = (query: any) =>
-   query.populate('parking', 'slug name city').populate('vehicleType', 'slug name').populate('specs.spec')
+   query.populate('parking', 'city').populate('vehicleType', 'slug name').populate('specs.spec')
 
 /**
  * GET /api/v1/vehicles — the deep search. 30 a page unless asked (the site's
@@ -194,7 +190,7 @@ const groupOf = (value: unknown) => {
  */
 export const vehicleFacets = catchAsync(async (_req: Request, res: Response) => {
    const [parkings, types, specs, accessories] = await Promise.all([
-      Parking.find({ status: PUBLISHED }).select('slug name city').lean(),
+      Parking.find({ status: PUBLISHED }).select('city').lean(),
       VehicleType.find({ isActive: true }).sort({ sortOrder: 1, slug: 1 }).lean(),
       // A text spec has no filter: the search takes choices and number ranges.
       VehicleSpec.find({ isActive: true, filterable: true, valueType: { $in: ['CHOICE', 'NUMBER'] } })
@@ -239,10 +235,6 @@ export const vehicleFacets = catchAsync(async (_req: Request, res: Response) => 
 
    sendResponse(res, 200, 'Vehicle facets', {
       cities: [...byCity].map(([city, count]) => ({ city, count })).sort(byName((c) => c.city)),
-      parkings: parkings
-         .filter((p) => byParking.get(String(p._id)))
-         .map((p) => ({ id: String(p._id), slug: p.slug, name: toLocalized(p.name), city: p.city, count: byParking.get(String(p._id))! }))
-         .sort(byName((p) => `${p.city} ${p.name.fr ?? ''}`)),
       types: types
          .filter((t) => byType.get(String(t._id)))
          .map((t) => ({ slug: t.slug, name: toLocalized(t.name), count: byType.get(String(t._id))! })),
@@ -278,47 +270,11 @@ export const getVehicle = catchAsync(async (req: Request, res: Response) => {
       stockRef: String(req.params.stockRef).trim().toUpperCase().slice(0, 20),
       status: PUBLISHED,
    })
-      .populate('parking')
+      .populate('parking', 'city status')
       .populate('vehicleType', 'slug name')
       .populate('specs.spec')
       .lean()
    if (!vehicle || vehicle.parking?.status !== PUBLISHED) throw new AppError('Vehicle not found', 404)
    const accessories = await VehicleAccessory.find({ isActive: true }).sort({ sortOrder: 1, key: 1 }).lean()
    sendResponse(res, 200, 'Vehicle', { vehicle: presentVehicleDetail(vehicle, accessories) })
-})
-
-/** Vehicles on sale per parking. */
-export const onSaleCounts = async (ids: unknown[]) => {
-   const rows = await SaleVehicle.aggregate([
-      { $match: { ...ON_SALE, parking: { $in: ids } } },
-      { $group: { _id: '$parking', n: { $sum: 1 } } },
-   ])
-   return new Map(rows.map((r: any) => [String(r._id), r.n as number]))
-}
-
-/** GET /api/v1/parkings?city= — the published parkings, a town's when asked. */
-export const listParkings = catchAsync(async (req: Request, res: Response) => {
-   const filter: Record<string, any> = { status: PUBLISHED }
-   if (str(req.query.city)) filter.city = exact(str(req.query.city)!)
-   const parkings: any[] = await Parking.find(filter)
-      .sort({ city: 1, 'name.fr': 1 })
-      .limit(200)
-      .populate('vehicleTypes', 'slug name isActive sortOrder')
-      .lean()
-   const counts = await onSaleCounts(parkings.map((p) => p._id))
-   sendResponse(res, 200, 'Parkings', {
-      items: presentParkings(parkings.map((p) => ({ ...p, vehicleCount: counts.get(String(p._id)) ?? 0 }))),
-   })
-})
-
-/** GET /api/v1/parkings/:slug */
-export const getParking = catchAsync(async (req: Request, res: Response) => {
-   const parking: any = await Parking.findOne({ slug: String(req.params.slug).toLowerCase(), status: PUBLISHED })
-      .populate('vehicleTypes', 'slug name isActive sortOrder')
-      .lean()
-   if (!parking) throw new AppError('Parking not found', 404)
-   const counts = await onSaleCounts([parking._id])
-   sendResponse(res, 200, 'Parking', {
-      parking: presentParking({ ...parking, vehicleCount: counts.get(String(parking._id)) ?? 0 }),
-   })
 })

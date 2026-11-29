@@ -1,7 +1,7 @@
 /**
- * Duty Free for development: 4 categories, 3 shops in Kinshasa, 10 products
- * and the 6 default delivery points (Our office, Airport, Bus terminal, Hotel,
- * Restaurant, Other).
+ * Duty Free for development: 4 categories, 3 shops in Kinshasa (La Cave du
+ * Fleuve in two categories), 10 products and the 6 default delivery points
+ * (Our office, Airport, Bus terminal, Hotel, Restaurant, Other).
  *
  *   npm run seed:dutyfree
  *
@@ -31,9 +31,9 @@ const CATEGORIES = [
 ]
 
 const SHOPS = [
-   { slug: 'boutique-parfums-ndjili', fr: 'Parfumerie N’djili', en: 'N’djili Perfumes', category: 'parfums', address: 'Aéroport de N’djili, hall des départs', phone: '+243810002201', fee: 2_000 },
-   { slug: 'cave-du-fleuve', fr: 'La Cave du Fleuve', en: 'River Cellar', category: 'alcools', address: '25, boulevard du 30 Juin, Gombe', phone: '+243810002202', fee: 3_000 },
-   { slug: 'douceurs-de-gombe', fr: 'Douceurs de Gombe', en: 'Gombe Sweets', category: 'chocolats', address: '8, avenue de la Paix, Gombe', phone: '+243810002203', fee: 0 },
+   { slug: 'boutique-parfums-ndjili', fr: 'Parfumerie N’djili', en: 'N’djili Perfumes', categories: ['parfums'], address: 'Aéroport de N’djili, hall des départs', phone: '+243810002201', fee: 2_000 },
+   { slug: 'cave-du-fleuve', fr: 'La Cave du Fleuve', en: 'River Cellar', categories: ['alcools', 'chocolats'], address: '25, boulevard du 30 Juin, Gombe', phone: '+243810002202', fee: 3_000 },
+   { slug: 'douceurs-de-gombe', fr: 'Douceurs de Gombe', en: 'Gombe Sweets', categories: ['chocolats'], address: '8, avenue de la Paix, Gombe', phone: '+243810002203', fee: 0 },
 ]
 
 type Product = { shop: number; fr: string; en: string; descFr: string; descEn: string; sell: number; cost: number; was?: number; out?: boolean }
@@ -87,7 +87,7 @@ const run = async () => {
          name: { fr: s.fr, en: s.en },
          description: { fr: `${s.fr}, à Kinshasa.`, en: `${s.en}, in Kinshasa.` },
          slug: s.slug,
-         category: categoryId.get(s.category),
+         categories: s.categories.map((c) => categoryId.get(c)),
          city: 'Kinshasa',
          address: s.address,
          phone: s.phone,

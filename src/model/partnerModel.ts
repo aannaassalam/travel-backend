@@ -17,6 +17,16 @@ export interface IPartner extends Document {
    sortOrder: number
    /** Switched off: kept in the panel, gone from the website and the app. */
    isActive: boolean
+   /** Recruitment (2026-11-27): the kind of company, shown on its postings instead of its name. */
+   companyType?: Types.ObjectId
+   /** Offered to recruiters and in job forms. */
+   recruits: boolean
+   /** In the homepage's "Our partners": off for a company added only for recruitment. */
+   showOnHomepage: boolean
+   /** The office's contacts at the company: never public. */
+   phone?: string
+   email?: string
+   address?: string
    createdAt: Date
    updatedAt: Date
 }
@@ -28,6 +38,12 @@ const partnerSchema = new Schema<IPartner>(
       website: { type: String, default: '', trim: true, maxlength: 500 },
       sortOrder: { type: Number, default: 0 },
       isActive: { type: Boolean, default: true },
+      companyType: { type: Schema.Types.ObjectId, ref: 'CompanyType' },
+      recruits: { type: Boolean, default: false, index: true },
+      showOnHomepage: { type: Boolean, default: true },
+      phone: { type: String, trim: true, maxlength: 40 },
+      email: { type: String, trim: true, lowercase: true, maxlength: 200 },
+      address: { type: String, trim: true, maxlength: 300 },
    },
    { timestamps: true, optimisticConcurrency: true }
 )

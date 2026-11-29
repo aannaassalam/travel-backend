@@ -5,6 +5,7 @@ import reviewRouter from './reviewRouter';
 import transferRouter from './transferRouter';
 import visaRouter from './visaRouter';
 import dutyFreeRouter from './dutyFreeRouter';
+import jobsRouter from './jobsRouter';
 
 const router = express.Router();
 
@@ -22,5 +23,7 @@ router.use('/', driverRouter);
 router.use('/', visaRouter);
 // Duty Free: /api/v1/duty-free/categories, /products and /points.
 router.use('/', dutyFreeRouter);
+// Recruitment: /api/v1/jobs/*, /me/candidate-profile, /me/job-applications, /me/recruiter/*.
+router.use('/', jobsRouter);
 
 export default router;

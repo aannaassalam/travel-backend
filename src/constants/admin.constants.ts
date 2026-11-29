@@ -53,6 +53,10 @@ export const PERMISSIONS = [
    'users:delete',
    'roles:read',
    'roles:write',
+   // Recruitment (2026-11-27): postings, candidates, recruiters, reports. SUPER_ADMIN holds them as it holds all.
+   'jobs:read',
+   'jobs:write',
+   'jobs:delete',
 ] as const
 
 export type Permission = (typeof PERMISSIONS)[number]

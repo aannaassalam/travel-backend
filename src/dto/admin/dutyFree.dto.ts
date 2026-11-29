@@ -4,6 +4,7 @@ import {
    IDutyFreeProduct,
    IDutyFreeShop,
    pointNeedsAddress,
+   shopCategories,
 } from '../../model/dutyFreeModel'
 import { baseAmount, everyLocale, resolveLocalized, translationStatus } from '../../model/shared.schema'
 import { FieldMap, present } from '../../utils/present'
@@ -52,9 +53,8 @@ const shopFields: FieldMap<IDutyFreeShop> = {
    displayName: (s) => resolveLocalized(s.name),
    description: (s) => everyLocale(s.description),
    slug: (s) => s.slug,
-   // The id, whether or not the category was read alongside.
-   category: (s) => ((s.category as any)?._id ?? s.category)?.toString(),
-   categoryName: (s) => ((s.category as any)?.name ? resolveLocalized((s.category as any).name) : undefined),
+   // Ids (the panel names them from its category list); a legacy single `category` as a list of one.
+   categories: (s) => shopCategories(s).map((c: any) => String(c?._id ?? c)),
    city: (s) => s.city ?? '',
    address: (s) => s.address ?? '',
    phone: (s) => s.phone ?? '',

@@ -33,6 +33,8 @@
     "check:transfers": "ts-node src/scripts/checkTransfers.ts",
     "check:visa": "ts-node src/scripts/checkVisa.ts",
     "seed:visa": "ts-node src/scripts/seedVisa.ts",
+    "check:jobs": "ts-node src/scripts/checkJobs.ts",
+    "seed:jobs": "ts-node src/scripts/seedJobs.ts",
     "seed:transfers": "ts-node src/scripts/seedTransfers.ts",
     "fix:geo": "ts-node src/scripts/fixInventoryGeo.ts",
     "qa:inventory": "ts-node src/scripts/addQaInventory.ts",
