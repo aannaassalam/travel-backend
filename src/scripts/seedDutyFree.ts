@@ -1,10 +1,8 @@
 /**
  * Duty Free for development: 4 categories, 3 shops in Kinshasa, 11 products
  * and the 6 default delivery points (Our office, Airport, Bus terminal, Hotel,
- * Restaurant, Other). Each product names its category (2026-12-04) — the
- * Parfumerie also sells a chocolate box, under Chocolats — except Douceurs de
- * Gombe's three, left as products from before are: no category of their own,
- * listed under their shop's (the shops keep their legacy categories for that).
+ * Restaurant, Other). Each product names its one category (2026-12-04); a
+ * shop has none — the Parfumerie also sells a chocolate box, under Chocolats.
  *
  *   npm run seed:dutyfree
  *
@@ -34,13 +32,13 @@ const CATEGORIES = [
 ]
 
 const SHOPS = [
-   { slug: 'boutique-parfums-ndjili', fr: 'Parfumerie N’djili', en: 'N’djili Perfumes', categories: ['parfums'], address: 'Aéroport de N’djili, hall des départs', phone: '+243810002201', fee: 2_000 },
-   { slug: 'cave-du-fleuve', fr: 'La Cave du Fleuve', en: 'River Cellar', categories: ['alcools', 'chocolats'], address: '25, boulevard du 30 Juin, Gombe', phone: '+243810002202', fee: 3_000 },
-   { slug: 'douceurs-de-gombe', fr: 'Douceurs de Gombe', en: 'Gombe Sweets', categories: ['chocolats'], address: '8, avenue de la Paix, Gombe', phone: '+243810002203', fee: 0 },
+   { slug: 'boutique-parfums-ndjili', fr: 'Parfumerie N’djili', en: 'N’djili Perfumes', address: 'Aéroport de N’djili, hall des départs', phone: '+243810002201', fee: 2_000 },
+   { slug: 'cave-du-fleuve', fr: 'La Cave du Fleuve', en: 'River Cellar', address: '25, boulevard du 30 Juin, Gombe', phone: '+243810002202', fee: 3_000 },
+   { slug: 'douceurs-de-gombe', fr: 'Douceurs de Gombe', en: 'Gombe Sweets', address: '8, avenue de la Paix, Gombe', phone: '+243810002203', fee: 0 },
 ]
 
-/** `cat`: its category's slug; none = a product from before 2026-12-04 (its shop's categories). */
-type Product = { shop: number; cat?: string; fr: string; en: string; descFr: string; descEn: string; sell: number; cost: number; was?: number; out?: boolean }
+/** `cat`: its category's slug. */
+type Product = { shop: number; cat: string; fr: string; en: string; descFr: string; descEn: string; sell: number; cost: number; was?: number; out?: boolean }
 
 const PRODUCTS: Product[] = [
    { shop: 0, cat: 'parfums', fr: 'Eau de parfum 100 ml', en: 'Eau de parfum 100 ml', descFr: 'Notes boisées et ambrées, flacon vaporisateur.', descEn: 'Woody and amber notes, spray bottle.', sell: 285_000, cost: 210_000, was: 320_000 },
@@ -51,9 +49,9 @@ const PRODUCTS: Product[] = [
    { shop: 1, cat: 'alcools', fr: 'Vin rouge de Bordeaux', en: 'Bordeaux red wine', descFr: 'Une bouteille de 75 cl.', descEn: 'One 75 cl bottle.', sell: 85_500, cost: 57_000 },
    { shop: 1, cat: 'alcools', fr: 'Gin artisanal 50 cl', en: 'Craft gin 50 cl', descFr: 'Notes d’agrumes et de poivre.', descEn: 'Citrus and pepper notes.', sell: 114_000, cost: 80_000, out: true },
    { shop: 0, cat: 'chocolats', fr: 'Coffret de truffes', en: 'Truffle gift box', descFr: '16 truffes au cacao pur.', descEn: '16 pure cocoa truffles.', sell: 71_250, cost: 47_000 },
-   { shop: 2, fr: 'Boîte de chocolats assortis', en: 'Assorted chocolates box', descFr: '24 pralinés et ganaches.', descEn: '24 pralines and ganaches.', sell: 57_000, cost: 38_000 },
-   { shop: 2, fr: 'Tablette chocolat noir 70 %', en: 'Dark chocolate bar 70%', descFr: 'Cacao de l’Ituri, 100 g.', descEn: 'Ituri cocoa, 100 g.', sell: 14_300, cost: 8_500 },
-   { shop: 2, fr: 'Coffret de bonbons', en: 'Sweets gift box', descFr: 'Fruits confits et nougats.', descEn: 'Candied fruit and nougat.', sell: 28_500, cost: 17_000 },
+   { shop: 2, cat: 'chocolats', fr: 'Boîte de chocolats assortis', en: 'Assorted chocolates box', descFr: '24 pralinés et ganaches.', descEn: '24 pralines and ganaches.', sell: 57_000, cost: 38_000 },
+   { shop: 2, cat: 'chocolats', fr: 'Tablette chocolat noir 70 %', en: 'Dark chocolate bar 70%', descFr: 'Cacao de l’Ituri, 100 g.', descEn: 'Ituri cocoa, 100 g.', sell: 14_300, cost: 8_500 },
+   { shop: 2, cat: 'chocolats', fr: 'Coffret de bonbons', en: 'Sweets gift box', descFr: 'Fruits confits et nougats.', descEn: 'Candied fruit and nougat.', sell: 28_500, cost: 17_000 },
 ]
 
 /** The six defaults; the office adds others towns' points from the panel. */
@@ -92,7 +90,6 @@ const run = async () => {
          name: { fr: s.fr, en: s.en },
          description: { fr: `${s.fr}, à Kinshasa.`, en: `${s.en}, in Kinshasa.` },
          slug: s.slug,
-         categories: s.categories.map((c) => categoryId.get(c)),
          city: 'Kinshasa',
          address: s.address,
          phone: s.phone,
@@ -109,7 +106,7 @@ const run = async () => {
    await DutyFreeProduct.insertMany(
       PRODUCTS.map((p, i) => ({
          shop: shops[p.shop]._id,
-         ...(p.cat ? { category: categoryId.get(p.cat) } : {}),
+         category: categoryId.get(p.cat),
          name: { fr: p.fr, en: p.en },
          description: { fr: p.descFr, en: p.descEn },
          sellPrice: { CDF: p.sell },

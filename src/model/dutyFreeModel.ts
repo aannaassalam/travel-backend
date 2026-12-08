@@ -3,16 +3,17 @@ import { LISTING_STATUS, ListingStatus } from '../constants/domain.constants'
 import { baseAmount, Localized, localizedField, Money, moneyField, videoField } from './shared.schema'
 
 /**
- * Duty Free (2026-11-06): shops the office buys from, each in one or more
- * categories (2026-11-27), selling products customers order for delivery to a point.
+ * Duty Free (2026-11-06): shops the office buys from, selling products
+ * customers order for delivery to a point.
  *
- *   DutyFreeCategory  →  DutyFreeShop  →  DutyFreeProduct
+ *   DutyFreeShop  →  DutyFreeProduct  ←  DutyFreeCategory
  *   DutyFreePoint                          where an order is delivered
  *
- * Customers browse categories, not shops. Since 2026-12-04 a product names its
- * own category; one from before (none of its own) belongs to its shop's
- * categories — `productCategories`. A shop's categories are kept for that
- * legacy rule only; the panel no longer edits them. Shaped like restaurants (a shop is a kitchen, a
+ * Customers browse categories, not shops. A category belongs to each PRODUCT
+ * (2026-12-04); a shop has none — the shops of a category are the shops with
+ * products in it. Every live product was given its own on 2026-12-08 (backup in
+ * travel-db-backups/2026-12-08-dutyfree-product-categories). Old shop documents
+ * may still hold `categories`/`category`: nothing reads them. Shaped like restaurants (a shop is a kitchen, a
  * product a dish): an "in stock" switch, no counted stock, a processing fee
  * per shop. Shops and products are archived, not removed, unless the office
  * deletes them for good; an order keeps its own copy of what it sold.
@@ -61,14 +62,6 @@ export interface IDutyFreeShop extends Document {
    name: Localized
    description: Localized
    slug: string
-   /** Legacy (before 2026-12-04): where its products with no category of their own are listed. */
-   categories: Types.ObjectId[]
-   /**
-    * Before 2026-11-27 a shop had one category. Not migrated (live data waits
-    * for the owner's go-ahead): read through `shopCategories`, and dropped the
-    * first time the shop is saved with `categories`.
-    */
-   category?: Types.ObjectId
    city: string
    /** Where the office collects the products. */
    address: string
@@ -88,8 +81,6 @@ const shopSchema = new Schema<IDutyFreeShop>(
       name: localizedField({ required: true }),
       description: localizedField(),
       slug: { type: String, required: true, unique: true, lowercase: true },
-      categories: { type: [{ type: Schema.Types.ObjectId, ref: 'DutyFreeCategory' }], index: true },
-      category: { type: Schema.Types.ObjectId, ref: 'DutyFreeCategory', index: true },
       city: { type: String, default: '', trim: true, index: true },
       address: { type: String, default: '', trim: true },
       phone: { type: String, default: '', trim: true },
@@ -100,18 +91,6 @@ const shopSchema = new Schema<IDutyFreeShop>(
    },
    { timestamps: true, optimisticConcurrency: true }
 )
-
-/** A shop's categories, a legacy single `category` read as a list of one. */
-export const shopCategories = (s: { categories?: unknown[]; category?: unknown }): any[] =>
-   s.categories?.length ? s.categories : s.category ? [s.category] : []
-
-/** Shops in a category, whether they list it in `categories` or (legacy) as their one `category`. */
-export const inCategory = (id: unknown) => ({ $or: [{ categories: id }, { category: id }] })
-
-// Saved with categories: the legacy single one goes (it would only disagree later).
-shopSchema.pre('save', function () {
-   if (this.categories?.length && this.category) this.set('category', undefined)
-})
 
 /** Server-side, as restaurants; "a published product" is checked by the publish route. */
 shopSchema.methods.publishBlockers = function (): string[] {
@@ -128,8 +107,8 @@ export const DutyFreeShop = mongoose.model<IDutyFreeShop>('DutyFreeShop', shopSc
 export interface IDutyFreeProduct extends Document {
    _id: Types.ObjectId
    shop: Types.ObjectId
-   /** Required from the panel since 2026-12-04; unset on older products (their shop's categories). */
-   category?: Types.ObjectId
+   /** The one category it is listed in (required since 2026-12-04; every live product has one). */
+   category: Types.ObjectId
    name: Localized
    description: Localized
    costPrice: Money
@@ -150,7 +129,7 @@ export interface IDutyFreeProduct extends Document {
 const productSchema = new Schema<IDutyFreeProduct>(
    {
       shop: { type: Schema.Types.ObjectId, ref: 'DutyFreeShop', required: true, index: true },
-      category: { type: Schema.Types.ObjectId, ref: 'DutyFreeCategory', index: true },
+      category: { type: Schema.Types.ObjectId, ref: 'DutyFreeCategory', required: [true, 'Choose the category'], index: true },
       name: localizedField({ required: true }),
       description: localizedField(),
       costPrice: moneyField({ required: true }),
@@ -167,18 +146,6 @@ const productSchema = new Schema<IDutyFreeProduct>(
 )
 
 productSchema.index({ shop: 1, sortOrder: 1 })
-
-/** A product's categories: its own, or (one from before 2026-12-04, none of its own) its shop's. */
-export const productCategories = (p: { category?: unknown }, shop?: { categories?: unknown[]; category?: unknown } | null): any[] =>
-   p.category ? [p.category] : shop ? shopCategories(shop) : []
-
-/**
- * Products in a category, as a query: those naming it, and those naming none
- * whose shop is in it (`legacyShops`: the ids of the shops in it, by `shopCategories`).
- */
-export const productsInCategory = (id: unknown, legacyShops: unknown[]) => ({
-   $or: [{ category: id }, { category: null, shop: { $in: legacyShops } }],
-})
 
 productSchema.virtual('marginBase').get(function (this: IDutyFreeProduct) {
    return baseAmount(this.sellPrice) - baseAmount(this.costPrice)

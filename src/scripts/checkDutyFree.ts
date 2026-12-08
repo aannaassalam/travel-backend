@@ -289,19 +289,17 @@ const main = async () => {
       assert.strictEqual(ok.point.needsAddress, true)
    })
 
-   await run('a shop needs no category (2026-12-04); one a page from before sends must be from the list', async () => {
-      const known = String(id())
-      ;(DutyFreeCategory as any).countDocuments = async (q: any) => q._id.$in.filter((c: string) => c === known).length
-      for (const body of [{ categories: [String(id())] }, { categories: [known, String(id())] }, { category: String(id()) }]) {
-         const out = await call(createShop, { body: { name: { fr: 'Boutique' }, city: 'Kinshasa', ...body }, admin: { _id: id() } })
-         assert.strictEqual(out.statusCode, 400, JSON.stringify(body))
-      }
+   await run('a shop has no category (its products do): one sent is ignored, none is returned', async () => {
       ;(DutyFreeShop as any).exists = async () => null // the unique slug is free
-      ;(DutyFreeShop as any).create = async (d: any) => DutyFreeShop.hydrate({ _id: id(), ...d })
-      ;(DutyFreeProduct as any).aggregate = async () => []
-      const ok = await call(createShop, { body: { name: { fr: 'Boutique' }, city: 'Kinshasa' }, admin: { _id: id() } })
+      let created: any = null
+      ;(DutyFreeShop as any).create = async (d: any) => (created = DutyFreeShop.hydrate({ _id: id(), ...d }))
+      const ok = await call(createShop, {
+         body: { name: { fr: 'Boutique' }, city: 'Kinshasa', categories: [String(id())], category: String(id()) },
+         admin: { _id: id() },
+      })
       assert.ok(ok.shop, ok.message)
-      assert.deepStrictEqual(ok.shop.categories, [])
+      assert.ok(!('categories' in ok.shop) && !('category' in ok.shop), 'a shop answered with a category')
+      assert.ok(created.categories === undefined && created.category === undefined, 'a shop was saved with a category')
       assert.deepStrictEqual(DutyFreeShop.hydrate({ ...shopA }).publishBlockers(), [], 'a shop with no category cannot be published')
    })
 
@@ -319,22 +317,22 @@ const main = async () => {
       const ok = await call(createProduct, { params: { id: String(shopA._id) }, body: { ...body, category: String(known) }, admin: { _id: id() } })
       assert.ok(ok.product, ok.message)
       assert.strictEqual(String(saved.category), String(known))
-      assert.deepStrictEqual([ok.product.category, ok.product.categoryFromShop], [String(known), false])
+      assert.strictEqual(ok.product.category, String(known))
+      assert.ok(!('categoryFromShop' in ok.product))
    })
 
-   console.log('\nA product in its category (2026-12-04); legacy products under their shop\'s')
+   console.log('\nA product in its one category (2026-12-04); a category\'s shops are those with products in it')
 
    const perfumes = { _id: id(), slug: 'parfums', name: { fr: 'Parfums' }, isActive: true, sortOrder: 0 }
    const drinks = { _id: id(), slug: 'alcools', name: { fr: 'Alcools' }, isActive: true, sortOrder: 1 }
    const sweets = { _id: id(), slug: 'chocolats', name: { fr: 'Chocolats' }, isActive: true, sortOrder: 2 }
    const cats = [perfumes, drinks, sweets]
-   // From 2026-11-27: a shop in several categories; from before: one `category`. Never migrated.
-   const both = { ...shopA, _id: id(), slug: 'both', categories: [perfumes._id, drinks._id] }
-   const legacy = { ...shopB, _id: id(), slug: 'legacy', category: drinks._id }
-   const browsed = [both, legacy, { ...closed, categories: [sweets._id] }]
-   const giftSet = product(both, 70_000) // no category of its own: under both of its shop's
-   const rum = product(legacy, 45_000) // no category of its own: under its shop's one
-   const chocolate = product(both, 15_000, { category: sweets._id }) // its own wins over its shop's
+   const both = { ...shopA, _id: id(), slug: 'both' }
+   const legacy = { ...shopB, _id: id(), slug: 'legacy' }
+   const browsed = [both, legacy, closed]
+   const giftSet = product(both, 70_000, { category: perfumes._id })
+   const rum = product(legacy, 45_000, { category: drinks._id })
+   const chocolate = product(both, 15_000, { category: sweets._id })
    const scent = product(legacy, 90_000, { category: perfumes._id })
    const wares = [giftSet, rum, chocolate, scent, product(closed, 10_000, { category: sweets._id })]
    /** Equality (an array field matching one of its values; null: missing), `$in`, `$or` and `$and`: what these handlers ask. */
@@ -377,19 +375,18 @@ const main = async () => {
       return { names: out.items.map((p: any) => p.name.fr).sort(), out }
    }
 
-   await run("a product is listed under its own category, never its shop's; a legacy one under each of its shop's", async () => {
+   await run('a product is listed under its own category only', async () => {
       stubCatalogue()
       assert.deepStrictEqual((await listed({ category: 'parfums' })).names, ['Produit 70000', 'Produit 90000'])
-      assert.deepStrictEqual((await listed({ category: 'alcools' })).names, ['Produit 45000', 'Produit 70000'])
+      assert.deepStrictEqual((await listed({ category: 'alcools' })).names, ['Produit 45000'])
       assert.deepStrictEqual((await listed({ category: 'chocolats' })).names, ['Produit 15000'], "an unpublished shop's product is listed")
    })
 
-   await run('each product names its category: its own, or its shop\'s first', async () => {
+   await run('each product names its category', async () => {
       stubCatalogue()
-      const { out } = await listed({ category: 'alcools' })
-      const by = (fr: string) => out.items.find((p: any) => p.name.fr === fr).category
-      assert.deepStrictEqual(by('Produit 70000'), { id: String(perfumes._id), name: { fr: 'Parfums' } })
-      assert.deepStrictEqual(by('Produit 45000'), { id: String(drinks._id), name: { fr: 'Alcools' } })
+      const by = async (cat: string, fr: string) => (await listed({ category: cat })).out.items.find((p: any) => p.name.fr === fr).category
+      assert.deepStrictEqual(await by('parfums', 'Produit 70000'), { id: String(perfumes._id), name: { fr: 'Parfums' } })
+      assert.deepStrictEqual(await by('alcools', 'Produit 45000'), { id: String(drinks._id), name: { fr: 'Alcools' } })
       const [own] = (await listed({ category: 'chocolats' })).out.items
       assert.deepStrictEqual(own.category, { id: String(sweets._id), name: { fr: 'Chocolats' } })
    })
@@ -409,27 +406,22 @@ const main = async () => {
       assert.strictEqual((await listed({})).out.shops, undefined, 'a facet without a category')
    })
 
-   await run('the category list counts each product once per category it is listed under', async () => {
+   await run('the category list counts the published products in each category', async () => {
       stubCatalogue()
       const out = await call(listPublicCategories, {})
       assert.deepStrictEqual(
          out.items.map((c: any) => [c.slug, c.productCount]),
-         [['parfums', 2], ['alcools', 2], ['chocolats', 1]],
+         [['parfums', 2], ['alcools', 1], ['chocolats', 1]],
          'a category with only an unpublished shop is listed, or a count is off'
       )
    })
 
-   await run('the panel: a legacy product shows its shop\'s category to confirm; a shop the categories its products are in', async () => {
-      const row: any = presentDutyFreeProduct(DutyFreeProduct.hydrate({ ...giftSet }), both)
-      assert.deepStrictEqual([row.category, row.categoryFromShop], [String(perfumes._id), true])
-      const own: any = presentDutyFreeProduct(DutyFreeProduct.hydrate({ ...chocolate }), both)
-      assert.deepStrictEqual([own.category, own.categoryFromShop], [String(sweets._id), false])
-      const none: any = presentDutyFreeProduct(DutyFreeProduct.hydrate({ ...product(shopA, 1) }), shopA as any)
-      assert.deepStrictEqual([none.category, none.categoryFromShop], [null, false])
-      const read: any = presentDutyFreeShop(DutyFreeShop.hydrate({ ...legacy }))
-      assert.deepStrictEqual(read.categories, [String(drinks._id)], 'a legacy shop reads as a list of one')
-      const derived: any = presentDutyFreeShop(DutyFreeShop.hydrate({ ...both }), [String(sweets._id)])
-      assert.deepStrictEqual(derived.categories, [String(sweets._id)])
+   await run('the panel: a product shows its own category; a shop has none, even one stored from before', async () => {
+      const row: any = presentDutyFreeProduct(DutyFreeProduct.hydrate({ ...chocolate }))
+      assert.strictEqual(row.category, String(sweets._id))
+      assert.ok(!('categoryFromShop' in row))
+      const old: any = presentDutyFreeShop(DutyFreeShop.hydrate({ ...legacy, categories: [drinks._id], category: drinks._id }))
+      assert.ok(!('categories' in old) && !('category' in old), 'a shop answered with a category')
    })
 
    console.log(failures === 0 ? '\nAll Duty Free checks passed.\n' : `\n${failures} Duty Free check(s) FAILED.\n`)

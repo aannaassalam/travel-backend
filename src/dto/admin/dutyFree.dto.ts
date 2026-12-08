@@ -4,8 +4,6 @@ import {
    IDutyFreeProduct,
    IDutyFreeShop,
    pointNeedsAddress,
-   productCategories,
-   shopCategories,
 } from '../../model/dutyFreeModel'
 import { baseAmount, everyLocale, resolveLocalized, translationStatus } from '../../model/shared.schema'
 import { FieldMap, present } from '../../utils/present'
@@ -54,9 +52,6 @@ const shopFields: FieldMap<IDutyFreeShop> = {
    displayName: (s) => resolveLocalized(s.name),
    description: (s) => everyLocale(s.description),
    slug: (s) => s.slug,
-   // Ids (the panel names them from its category list): the shop's own, legacy ones (a single
-   // `category` as a list of one) — presentDutyFreeShop is handed the derived list instead.
-   categories: (s) => shopCategories(s).map((c: any) => String(c?._id ?? c)),
    city: (s) => s.city ?? '',
    address: (s) => s.address ?? '',
    phone: (s) => s.phone ?? '',
@@ -75,14 +70,8 @@ const shopFields: FieldMap<IDutyFreeShop> = {
    updatedAt: (s) => s.updatedAt,
 }
 
-/**
- * `categories`: since 2026-12-04 what the shop's products are in (derived, not editable),
- * when the caller worked it out; else the shop's own legacy list.
- */
-export const presentDutyFreeShop = (s: IDutyFreeShop, categories?: string[]) => ({
-   ...present(s, shopFields),
-   ...(categories ? { categories } : {}),
-})
+/** A shop has no category: its products do (2026-12-04). */
+export const presentDutyFreeShop = (s: IDutyFreeShop) => present(s, shopFields)
 
 const productFields: FieldMap<IDutyFreeProduct> = {
    id: (p) => p._id.toString(),
@@ -101,18 +90,9 @@ const productFields: FieldMap<IDutyFreeProduct> = {
    isAvailable: (p) => p.isAvailable,
    sortOrder: (p) => p.sortOrder,
    status: (p) => p.status,
+   // Its one category, by id (the panel names it from its category list).
+   category: (p) => (p.category ? String((p.category as any)?._id ?? p.category) : null),
    version: (p) => (p as any).__v,
 }
 
-/**
- * `category`: its own; a product from before 2026-12-04 has none and shows its
- * shop's first (`shop` given), with `categoryFromShop: true` — to confirm on its next save.
- */
-export const presentDutyFreeProduct = (p: IDutyFreeProduct, shop?: { categories?: unknown[]; category?: unknown } | null) => {
-   const [category] = productCategories(p, shop)
-   return {
-      ...present(p, productFields),
-      category: category ? String((category as any)?._id ?? category) : null,
-      categoryFromShop: !p.category && Boolean(category),
-   }
-}
+export const presentDutyFreeProduct = (p: IDutyFreeProduct) => present(p, productFields)
