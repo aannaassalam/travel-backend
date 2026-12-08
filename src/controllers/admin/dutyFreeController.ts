@@ -20,7 +20,7 @@ import {
    IDutyFreeProduct,
    IDutyFreeShop,
    inCategory,
-   shopCategories,
+   productCategories,
 } from '../../model/dutyFreeModel'
 import { baseAmount, parseFee, parseMoney } from '../../model/shared.schema'
 import {
@@ -77,12 +77,12 @@ const categoryInput = (raw: any, creating: boolean) => {
 export const listCategories = catchAsync(async (_req: Request, res: Response) => {
    const [items, all] = await Promise.all([
       DutyFreeCategory.find().sort({ sortOrder: 1, 'name.fr': 1 }).limit(500),
-      // Every shop, one archived before too: it reads as inactive, and still names the category.
+      // Every shop, one archived before too: it reads as inactive, and its products still name the category.
       // ponytail: counted here over every shop; a $group on the database once there are thousands.
       DutyFreeShop.find().select('categories category').lean(),
    ])
    const shops = new Map<string, number>()
-   for (const s of all) for (const c of shopCategories(s)) shops.set(String(c), (shops.get(String(c)) ?? 0) + 1)
+   for (const cats of (await derivedCategories(all)).values()) for (const c of cats) shops.set(c, (shops.get(c) ?? 0) + 1)
    return sendResponse(res, 200, 'OK', {
       items: items.map((c) => ({ ...presentDutyFreeCategory(c), shopCount: shops.get(String(c._id)) ?? 0 })),
    })
@@ -105,16 +105,16 @@ export const updateCategory = catchAsync(async (req: Request, res: Response) => 
    return sendResponse(res, 200, 'Category saved', { category: presentDutyFreeCategory(category) })
 })
 
-/** Refused while a shop is in it (archived ones too: they still name it). */
+/** Refused while a product names it, or a shop (legacy) is in it — archived ones too: they still name it. */
 export const deleteCategory = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
    if (!isValidObjectId(req.params.id)) return next(notFound(ENTITY.CATEGORY))
-   const count = await DutyFreeShop.countDocuments(inCategory(req.params.id))
-   if (count) {
-      throw new AppError(
-         `${count} shop${count === 1 ? ' is' : 's are'} in this category. Move ${count === 1 ? 'it' : 'them'} first.`,
-         409,
-         'IN_USE'
-      )
+   const [products, shops] = await Promise.all([
+      DutyFreeProduct.countDocuments({ category: req.params.id }),
+      DutyFreeShop.countDocuments(inCategory(req.params.id)),
+   ])
+   if (products || shops) {
+      const what = [products && `${products} product(s)`, shops && `${shops} shop(s)`].filter(Boolean).join(' and ')
+      throw new AppError(`${what} in this category. Move them first.`, 409, 'IN_USE')
    }
    await deleteDoc(req, DutyFreeCategory, { _id: req.params.id }, { entityType: ENTITY.CATEGORY })
    return sendResponse(res, 200, 'Category deleted', {})
@@ -181,14 +181,15 @@ const shopInput = async (raw: any, creating: boolean) => {
    const body: Record<string, any> = {}
    if (creating || raw.name !== undefined) body.name = localizedIn(raw.name, 'Name', 120, true)
    if (raw.description !== undefined) body.description = localizedIn(raw.description, 'Description', 4000)
-   // One or more (2026-11-27). A page still open from before sends its one `category`.
+   // Since 2026-12-04 the panel no longer sends them (a product has its category). A page
+   // still open from before may: each must be from the list. A legacy single `category` too.
    const asked = raw.categories ?? (raw.category !== undefined ? [raw.category] : undefined)
-   if (creating || asked !== undefined) {
+   if (asked !== undefined) {
       const ids = [...new Set((Array.isArray(asked) ? asked : []).map(String))]
-      const known = ids.length && ids.length <= 50 && ids.every((id) => isValidObjectId(id))
+      const known = ids.length <= 50 && ids.every((id) => isValidObjectId(id))
          ? await DutyFreeCategory.countDocuments({ _id: { $in: ids } })
-         : 0
-      if (!ids.length || known !== ids.length) throw new AppError('Categories: choose at least one from the list', 400)
+         : -1
+      if (known !== ids.length) throw new AppError('Categories: choose each from the list', 400)
       // Saving them drops a legacy single `category` (the model's pre-save).
       body.categories = ids
    }
@@ -200,6 +201,27 @@ const shopInput = async (raw: any, creating: boolean) => {
    if (creating || raw.processingFee !== undefined) body.processingFee = parseFee(raw.processingFee) ?? { CDF: 0 }
    return body
 }
+
+/**
+ * The categories each shop's products are in (all its products, as `productCount`): their own,
+ * and the shop's legacy ones for a product with none.
+ */
+const derivedCategories = async (shops: { _id: unknown; categories?: unknown[]; category?: unknown }[]) => {
+   const rows = await DutyFreeProduct.aggregate([
+      { $match: { shop: { $in: shops.map((s) => s._id) } } },
+      { $group: { _id: '$shop', cats: { $addToSet: { $ifNull: ['$category', null] } } } },
+   ])
+   const byShop = new Map(rows.map((r: any) => [String(r._id), r.cats as unknown[]]))
+   return new Map(
+      shops.map((s) => [
+         String(s._id),
+         [...new Set((byShop.get(String(s._id)) ?? []).flatMap((c) => productCategories({ category: c }, s)).map(String))],
+      ])
+   )
+}
+
+/** One shop as the panel reads it: with the categories its products are in. */
+const shopOut = async (shop: IDutyFreeShop) => presentDutyFreeShop(shop, (await derivedCategories([shop])).get(String(shop._id)))
 
 /** Products of each shop, all of them: one archived before reads as inactive and is listed with them. */
 const productCounts = async (ids: unknown[]) => {
@@ -215,16 +237,19 @@ export const listShops = catchAsync(async (req: Request, res: Response) => {
    const filter: Record<string, any> = listStatusFilter(status)
    if (city) filter.city = String(city)
    const and: Record<string, unknown>[] = []
-   if (category && isValidObjectId(category)) and.push(inCategory(String(category)))
+   // Shops with products in it, or (legacy) in it themselves.
+   if (category && isValidObjectId(category)) {
+      and.push({ $or: [{ _id: { $in: await DutyFreeProduct.distinct('shop', { category: String(category) }) } }, inCategory(String(category))] })
+   }
    const rx = searchRx(req.query.q)
    if (rx) and.push({ $or: [...LOCALES.map((l) => ({ [`name.${l}`]: rx })), { city: rx }, { slug: rx }] })
    if (and.length) filter.$and = and
    const { items, ...paging } = await paginate<IDutyFreeShop>(DutyFreeShop, filter, req, {
       ...sortBy(req.query.sort, { name: 'name.fr', city: 'city', status: 'status', updated: 'updatedAt' }),
    })
-   const counts = await productCounts(items.map((s) => s._id))
+   const [counts, cats] = await Promise.all([productCounts(items.map((s) => s._id)), derivedCategories(items)])
    return sendResponse(res, 200, 'OK', {
-      items: items.map((s) => ({ ...presentDutyFreeShop(s), productCount: counts.get(String(s._id)) ?? 0 })),
+      items: items.map((s) => ({ ...presentDutyFreeShop(s, cats.get(String(s._id))), productCount: counts.get(String(s._id)) ?? 0 })),
       ...paging,
    })
 })
@@ -235,8 +260,8 @@ export const getShop = catchAsync(async (req: Request, res: Response, next: Next
    if (!shop) return next(notFound(ENTITY.SHOP))
    const products = await DutyFreeProduct.find({ shop: shop._id }).sort({ sortOrder: 1, createdAt: 1 })
    return sendResponse(res, 200, 'OK', {
-      shop: presentDutyFreeShop(shop),
-      products: products.map(presentDutyFreeProduct),
+      shop: await shopOut(shop),
+      products: products.map((p) => presentDutyFreeProduct(p, shop)),
    })
 })
 
@@ -245,13 +270,13 @@ export const createShop = catchAsync(async (req: Request, res: Response) => {
    body.slug = await uniqueSlug(DutyFreeShop, [body.name.fr, body.city])
    body.createdBy = (req as any).admin._id
    const shop = await createDoc<IDutyFreeShop>(req, DutyFreeShop, body, { entityType: ENTITY.SHOP })
-   return sendResponse(res, 201, 'Shop created', { shop: presentDutyFreeShop(shop) })
+   return sendResponse(res, 201, 'Shop created', { shop: await shopOut(shop) })
 })
 
 export const updateShop = catchAsync(async (req: Request, res: Response) => {
    const body = await shopInput(req.body ?? {}, false)
    const shop = await updateDoc<IDutyFreeShop>(req, DutyFreeShop, req.params.id, body, { entityType: ENTITY.SHOP })
-   return sendResponse(res, 200, 'Shop updated', { shop: presentDutyFreeShop(shop) })
+   return sendResponse(res, 200, 'Shop updated', { shop: await shopOut(shop) })
 })
 
 /** Server-side blockers, and at least one published product (it lives on another collection). */
@@ -266,20 +291,20 @@ export const publishShop = catchAsync(async (req: Request, res: Response, next: 
    const updated = await updateDoc<IDutyFreeShop>(req, DutyFreeShop, req.params.id, { status: LISTING_STATUS.PUBLISHED }, {
       entityType: ENTITY.SHOP,
    })
-   return sendResponse(res, 200, 'Shop published', { shop: presentDutyFreeShop(updated) })
+   return sendResponse(res, 200, 'Shop published', { shop: await shopOut(updated) })
 })
 
 /** Off the website; its products stay as they are (the public reaches them only through a published shop). */
 export const deactivateShop = catchAsync(async (req: Request, res: Response) => {
    const shop = await deactivateDoc<IDutyFreeShop>(req, DutyFreeShop, req.params.id, { entityType: ENTITY.SHOP })
-   return sendResponse(res, 200, 'Shop deactivated', { shop: presentDutyFreeShop(shop) })
+   return sendResponse(res, 200, 'Shop deactivated', { shop: await shopOut(shop) })
 })
 
 /** Archiving the shop archives its products, as a restaurant's menu goes with it. */
 export const archiveShop = catchAsync(async (req: Request, res: Response) => {
    const shop = await archiveDoc<IDutyFreeShop>(req, DutyFreeShop, req.params.id, { entityType: ENTITY.SHOP })
    await DutyFreeProduct.updateMany({ shop: shop._id }, { $set: { status: LISTING_STATUS.ARCHIVED } })
-   return sendResponse(res, 200, 'Shop archived', { shop: presentDutyFreeShop(shop) })
+   return sendResponse(res, 200, 'Shop archived', { shop: await shopOut(shop) })
 })
 
 /** For good, with its products. Orders keep their own copy of what was sold. */
@@ -311,6 +336,19 @@ const productInput = (raw: any, creating: boolean) => {
    return body
 }
 
+/** A product's category: one from the list — required on create; on an edit, never blank when sent. */
+const categoryRef = async (raw: unknown) => {
+   const id = typeof raw === 'string' ? raw.trim() : raw && typeof raw === 'object' ? String((raw as any).id ?? (raw as any)._id ?? '') : ''
+   if (!isValidObjectId(id) || !(await DutyFreeCategory.exists({ _id: id }))) {
+      throw new AppError('Category: choose one from the list', 400, 'CATEGORY_REQUIRED')
+   }
+   return id
+}
+
+/** A product as the panel reads it: a legacy one (no category) shows its shop's, to confirm. */
+const productOut = async (req: Request, product: IDutyFreeProduct) =>
+   presentDutyFreeProduct(product, product.category ? null : await DutyFreeShop.findById(req.params.id).select('categories category').lean())
+
 /** The product, only if it belongs to the shop in the URL. */
 const ownProduct = (req: Request) =>
    isValidObjectId(req.params.productId) && isValidObjectId(req.params.id)
@@ -323,18 +361,20 @@ export const createProduct = catchAsync(async (req: Request, res: Response, next
    const data: Record<string, any> = {
       ...productInput(req.body ?? {}, true),
       shop: shop._id,
+      category: await categoryRef(req.body?.category),
       costPrice: parseMoney(req.body?.costPrice),
       sellPrice: parseMoney(req.body?.sellPrice),
    }
    applyPromotion(req.body ?? {}, data)
    const product = await createDoc<IDutyFreeProduct>(req, DutyFreeProduct, data, { entityType: ENTITY.PRODUCT })
-   return sendResponse(res, 201, 'Product created', { product: presentDutyFreeProduct(product) })
+   return sendResponse(res, 201, 'Product created', { product: presentDutyFreeProduct(product, shop) })
 })
 
 export const updateProduct = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
    const current = await ownProduct(req)
    if (!current) return next(notFound(ENTITY.PRODUCT))
    const patch: Record<string, any> = productInput(req.body ?? {}, false)
+   if (req.body?.category !== undefined) patch.category = await categoryRef(req.body.category)
    // A blank price box (`{}`) leaves that price as it is: both are required.
    const cost = parseMoney(req.body?.costPrice)
    if (cost?.CDF !== undefined) patch.costPrice = cost
@@ -347,7 +387,7 @@ export const updateProduct = catchAsync(async (req: Request, res: Response, next
    const product = await updateDoc<IDutyFreeProduct>(req, DutyFreeProduct, req.params.productId, patch, {
       entityType: ENTITY.PRODUCT,
    })
-   return sendResponse(res, 200, 'Product updated', { product: presentDutyFreeProduct(product) })
+   return sendResponse(res, 200, 'Product updated', { product: await productOut(req, product) })
 })
 
 export const publishProduct = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -360,7 +400,7 @@ export const publishProduct = catchAsync(async (req: Request, res: Response, nex
    const updated = await updateDoc<IDutyFreeProduct>(req, DutyFreeProduct, req.params.productId, { status: LISTING_STATUS.PUBLISHED }, {
       entityType: ENTITY.PRODUCT,
    })
-   return sendResponse(res, 200, 'Product published', { product: presentDutyFreeProduct(updated) })
+   return sendResponse(res, 200, 'Product published', { product: await productOut(req, updated) })
 })
 
 export const deactivateProduct = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -368,7 +408,7 @@ export const deactivateProduct = catchAsync(async (req: Request, res: Response, 
    const product = await deactivateDoc<IDutyFreeProduct>(req, DutyFreeProduct, req.params.productId, {
       entityType: ENTITY.PRODUCT,
    })
-   return sendResponse(res, 200, 'Product deactivated', { product: presentDutyFreeProduct(product) })
+   return sendResponse(res, 200, 'Product deactivated', { product: await productOut(req, product) })
 })
 
 export const archiveProduct = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -376,7 +416,7 @@ export const archiveProduct = catchAsync(async (req: Request, res: Response, nex
    const product = await archiveDoc<IDutyFreeProduct>(req, DutyFreeProduct, req.params.productId, {
       entityType: ENTITY.PRODUCT,
    })
-   return sendResponse(res, 200, 'Product archived', { product: presentDutyFreeProduct(product) })
+   return sendResponse(res, 200, 'Product archived', { product: await productOut(req, product) })
 })
 
 export const deleteProduct = catchAsync(async (req: Request, res: Response, next: NextFunction) => {

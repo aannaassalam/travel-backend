@@ -25,6 +25,7 @@ import { askMaxicash } from './payments/settlement.service'
 import { cancelRideOfOrder } from './transfers/rideLifecycle'
 import { rideDriven } from './transfers/rideLookup'
 import { releaseVehiclesOf } from './vehicleSale.service'
+import { releaseEquipmentOf } from './equipment.service'
 import { purgeVisaDocuments } from './visa.service'
 
 /** How long before a cash deadline the customer gets chased. */
@@ -136,8 +137,9 @@ export const releaseExpiredCashHolds = async () => {
          actorEmail: 'system',
       })
       await order.save()
-      // A vehicle for sale it reserved goes back on sale.
+      // A vehicle for sale it reserved goes back on sale; equipment units it booked, back in stock.
       await releaseVehiclesOf(order)
+      await releaseEquipmentOf(order, 'SYSTEM', 'Not paid in time')
       // A transfer's ride lapses with its unpaid booking.
       await cancelRideOfOrder(order._id, 'CASH_DEADLINE_EXPIRED', 'SYSTEM', 'Booking not paid in time')
 

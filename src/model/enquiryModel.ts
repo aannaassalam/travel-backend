@@ -184,6 +184,9 @@ export const NOTIFICATION_EVENTS = {
    RECRUITER_STATUS: 'RECRUITER_STATUS',
    JOB_POSTING_STATUS: 'JOB_POSTING_STATUS',
    JOB_CANDIDATES_TO_EVALUATE: 'JOB_CANDIDATES_TO_EVALUATE',
+   /** Equipment and car rentals (2026-12-04), push only: the contract is ready to sign; the office moved a reported problem. */
+   CONTRACT_READY: 'CONTRACT_READY',
+   EQUIPMENT_ISSUE_UPDATE: 'EQUIPMENT_ISSUE_UPDATE',
 } as const
 
 /** §11: a documented variable list, validated on save. */

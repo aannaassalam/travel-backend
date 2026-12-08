@@ -6,16 +6,18 @@ import { Localized, localizedField } from './shared.schema'
  * big hotels, the station — offered first when a customer types a place, so
  * the usual ride needs no map and no typing at all.
  */
-export const PLACE_KINDS = ['AIRPORT', 'HOTEL', 'STATION', 'PORT', 'LANDMARK', 'RESTAURANT', 'PARKING', 'OTHER'] as const
+export const PLACE_KINDS = ['AIRPORT', 'HOTEL', 'STATION', 'PORT', 'LANDMARK', 'RESTAURANT', 'PARKING', 'PROPERTY', 'AGENCY', 'OTHER'] as const
 export type PlaceKind = (typeof PLACE_KINDS)[number]
 
 /**
  * A place copied automatically from the catalogue (2026-11-09): every
  * published hotel, restaurant and vehicle-sale parking with a map position is
- * a pick-up and drop-off point too. Its name and position follow the record
+ * a pick-up and drop-off point too — and since 2026-12-04 every published
+ * property (PROPERTY) and active supplier (SUPPLIER, kind AGENCY) with a town
+ * and a position. Its name and position follow the record
  * (services/transfers/placeSync); the office may only switch it off or order it.
  */
-export const PLACE_SOURCES = ['HOTEL', 'RESTAURANT', 'PARKING'] as const
+export const PLACE_SOURCES = ['HOTEL', 'RESTAURANT', 'PARKING', 'PROPERTY', 'SUPPLIER'] as const
 export type PlaceSource = (typeof PLACE_SOURCES)[number]
 
 export interface ITransferPlace extends Document {

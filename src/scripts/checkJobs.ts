@@ -14,9 +14,19 @@ import assert from 'assert'
 import { Types } from 'mongoose'
 
 import { deleteCustomer } from '../controllers/admin/customerController'
-import { addCandidatesToPosting, getJobStats, linkRefusal, moveApplication } from '../controllers/admin/jobsController'
-import { deleteMe } from '../controllers/public/customerAuthController'
-import { applyToJob, getRecruiterPosting, recruiterPostings } from '../controllers/public/jobsController'
+import {
+   addCandidatesToPosting,
+   addRecruiter,
+   createCompany,
+   getJobStats,
+   linkRefusal,
+   listCandidates,
+   moveApplication,
+} from '../controllers/admin/jobsController'
+import { deleteMe, verifyOtp } from '../controllers/public/customerAuthController'
+import { applyToJob, getJobsMeta, getRecruiterPosting, listJobs, recruiterPostings } from '../controllers/public/jobsController'
+import { hashOtp } from '../middleware/customerAuth'
+import { Partner } from '../model/partnerModel'
 import { presentMyApplication, presentRecruiterCandidate } from '../dto/public/jobs.dto'
 import AuditLog from '../model/auditLogModel'
 import { Customer } from '../model/customerModel.admin'
@@ -28,6 +38,7 @@ import { Review } from '../model/reviewModel'
 import {
    CANDIDATE_STATUS,
    CandidateProfile,
+   CompanyType,
    JobApplication,
    JobCategory,
    JobPosting,
@@ -91,6 +102,7 @@ const call = (handler: any, req: Record<string, any>) =>
       const res: any = {
          set: () => res,
          setHeader: () => res,
+         cookie: () => res,
          clearCookie: () => res,
          status: (s: number) => ((status = s), res),
          json: (body: any) => resolve({ status, body }),
@@ -435,6 +447,157 @@ const main = async () => {
       assert.deepStrictEqual(Object.keys(out.body.postings), ['toApprove', 'open', 'closed', 'filled'])
    })
 
+
+   console.log('\nSectors, the statistics links (2026-12-04)')
+   const typeId = new Types.ObjectId()
+   await check("GET /jobs?companyType= lists the OPEN postings of that type's companies, as they are typed now", async () => {
+      const company = new Types.ObjectId()
+      let partnersAsked: any = null
+      let postingsAsked: any = null
+      ;(Partner as any).distinct = async (field: string, f: any) => ((partnersAsked = [field, f]), [company])
+      ;(JobPosting as any).find = (f: any) => ((postingsAsked = f), query([]))
+      ;(JobPosting as any).countDocuments = async () => 0
+      const out = await call(listJobs, { query: { companyType: String(typeId) } })
+      assert.ok(!out.error, out.error?.message)
+      assert.deepStrictEqual(partnersAsked, ['_id', { companyType: String(typeId) }])
+      assert.deepStrictEqual(postingsAsked, { status: 'OPEN', company: { $in: [company] } })
+      partnersAsked = null
+      await call(listJobs, { query: { companyType: 'nope', category: String(typeId) } })
+      assert.strictEqual(partnersAsked, null, 'a malformed companyType was looked up')
+      assert.deepStrictEqual(postingsAsked, { status: 'OPEN', category: String(typeId) }, 'the old category filter')
+   })
+   await check('GET /jobs/meta: each sector with its open postings, counted by the company\'s current type', async () => {
+      let lookup: any = null
+      ;(JobCategory as any).find = () => query([])
+      ;(CompanyType as any).find = () => query([{ _id: typeId, name: { fr: 'Mines' } }, { _id: new Types.ObjectId(), name: { fr: 'Banque' } }])
+      ;(JobPosting as any).aggregate = async (pipeline: any[]) => {
+         const join = pipeline.find((st) => st.$lookup)
+         if (!join) return []
+         lookup = pipeline
+         return [{ _id: typeId, n: 3 }, { _id: null, n: 1 }]
+      }
+      ;(CandidateProfile as any).aggregate = async () => []
+      ;(JobPosting as any).distinct = async () => []
+      ;(JobPosting as any).countDocuments = async () => 4
+      ;(CandidateProfile as any).countDocuments = async () => 0
+      const out = await call(getJobsMeta, {})
+      assert.ok(!out.error, out.error?.message)
+      assert.deepStrictEqual(out.body.companyTypes.map((t: any) => [t.name.fr, t.openCount]), [['Mines', 3], ['Banque', 0]])
+      assert.deepStrictEqual(lookup[0], { $match: { status: 'OPEN' } })
+      assert.deepStrictEqual(lookup[1].$lookup, { from: 'partners', localField: 'company', foreignField: '_id', as: 'c' })
+      assert.deepStrictEqual(lookup[2].$group._id, { $first: '$c.companyType' })
+   })
+   await check('the candidate search takes the statistics\' filters: stage=evaluation|negotiation|hired, blacklisted=true', async () => {
+      let asked: any = null
+      const distinct: any[] = []
+      ;(JobApplication as any).distinct = async (field: string, f: any) => (distinct.push([field, f]), ['c1', 'c2'])
+      ;(CandidateProfile as any).find = (f: any) => ((asked = f), query([]))
+      ;(CandidateProfile as any).countDocuments = async () => 0
+      for (const [stage, stages] of [
+         ['evaluation', ['SHORTLISTED', 'INVITED', 'INTERVIEWED']],
+         ['negotiation', ['SELECTED', 'OFFER_SENT', 'OFFER_ACCEPTED']],
+         ['hired', ['HIRED']],
+      ] as const) {
+         const out = await call(listCandidates, { query: { stage, active: 'all' } })
+         assert.ok(!out.error, out.error?.message)
+         assert.deepStrictEqual(distinct.pop(), ['candidate', { stage: { $in: stages } }], stage)
+         assert.deepStrictEqual(asked, { _id: { $in: ['c1', 'c2'] } }, `${stage}: every profile, those candidates`)
+      }
+      await call(listCandidates, { query: { blacklisted: 'true', active: 'all' } })
+      assert.deepStrictEqual(asked, { 'blacklist.0': { $exists: true } })
+      await call(listCandidates, { query: { stage: 'other', blacklisted: 'yes' } })
+      assert.deepStrictEqual(asked, { isActive: true }, 'an unknown stage or flag narrowed the search')
+   })
+
+   console.log('\nThe office adds a recruiter')
+   const companyId = new Types.ObjectId()
+   const company = { _id: companyId, name: 'Kibali Gold', recruits: true }
+   ;(Partner as any).findOne = (q: any) => query(String(q._id) === String(companyId) && q.recruits === true ? company : null)
+   const upserts: any[] = []
+   const known = { _id: new Types.ObjectId(), phone: '+243810000055', firstName: 'Paul', hasAccount: true }
+   ;(Customer as any).findOneAndUpdate = async (f: any, u: any, o: any) => {
+      upserts.push({ f, u, o })
+      return f.phone === known.phone ? known : { _id: new Types.ObjectId(), ...u.$setOnInsert }
+   }
+   const saved: any[] = []
+   ;(Recruiter.prototype as any).save = async function () {
+      saved.push(this)
+      return this
+   }
+   ;(Recruiter.prototype as any).populate = async function () {
+      return this
+   }
+   const body = { phone: '0810 000 077', firstName: 'Aline', lastName: 'K', email: 'Aline@Kibali.example', companyId: String(companyId), position: 'DRH' }
+   await check('a new phone: a contact without an account is filed, and the recruiter is APPROVED by the office', async () => {
+      ;(Recruiter as any).findOne = async () => null
+      const out = await call(addRecruiter, { body, admin: { email: 'office@flexi.example' } })
+      assert.ok(!out.error, out.error?.message)
+      assert.strictEqual(out.status, 201)
+      const { f, u, o } = upserts.pop()
+      assert.deepStrictEqual(f, { phone: '+243810000077' }, 'the phone is normalised as at sign-in')
+      assert.deepStrictEqual(u, { $setOnInsert: { phone: '+243810000077', firstName: 'Aline', lastName: 'K', hasAccount: false, email: 'aline@kibali.example' } })
+      assert.ok(o.upsert)
+      const r = saved.pop()
+      assert.deepStrictEqual([r.status, String(r.company), r.position, r.decision.by], ['APPROVED', String(companyId), 'DRH', 'office@flexi.example'])
+      assert.strictEqual(out.body.recruiter.status, 'APPROVED')
+   })
+   await check("an existing customer keeps their name; their recruiter record moves to this company, APPROVED", async () => {
+      const old = new Recruiter({ customer: known._id, company: new Types.ObjectId(), position: 'Comptable', status: 'PENDING' })
+      ;(Recruiter as any).findOne = async (q: any) => (String(q.customer) === String(known._id) ? old : null)
+      const out = await call(addRecruiter, { body: { ...body, phone: '+243 810 000 055', firstName: 'Someone else' } })
+      assert.ok(!out.error, out.error?.message)
+      assert.strictEqual(out.status, 200)
+      assert.ok(!('$set' in upserts.pop().u), "an existing customer's name or e-mail was overwritten")
+      assert.strictEqual(saved.pop(), old, 'a second recruiter record')
+      assert.deepStrictEqual([old.status, String(old.company), old.position], ['APPROVED', String(companyId), 'DRH'])
+   })
+   await check('refused: a bad phone, no first name or position, a company that does not recruit', async () => {
+      ;(Recruiter as any).findOne = async () => null
+      const code = async (b: any) => (await call(addRecruiter, { body: { ...body, ...b } })).error?.code
+      assert.strictEqual(await code({ phone: '12' }), 'INVALID_PHONE')
+      assert.strictEqual(await code({ firstName: ' ' }), 'FIELD_REQUIRED')
+      assert.strictEqual(await code({ position: '' }), 'FIELD_REQUIRED')
+      assert.strictEqual(await code({ email: 'nope' }), 'INVALID_EMAIL')
+      assert.strictEqual(await code({ companyId: String(new Types.ObjectId()) }), 'COMPANY_NOT_RECRUITING')
+   })
+   await check('a later sign-up with that phone upgrades the very same contact (so the recruiter is theirs)', async () => {
+      process.env.JWT_SECRET ||= 'check-jobs-only-secret-0123456789abcdef'
+      const contact = { _id: new Types.ObjectId(), phone: '+243810000077', firstName: 'Aline', hasAccount: false }
+      ;(PhoneVerification as any).findOne = async () => ({ _id: 'v1', expiresAt: new Date(Date.now() + 60_000) })
+      ;(PhoneVerification as any).findOneAndUpdate = async () => ({ _id: 'v1', attempts: 1, codeHash: hashOtp('123456') })
+      ;(PhoneVerification as any).deleteOne = async () => undefined
+      ;(Customer as any).findOne = (q: any) => query(q.phone === contact.phone ? contact : null)
+      ;(Customer as any).create = async () => assert.fail('a second customer was made for the same phone')
+      let upgraded: any = null
+      ;(Customer as any).updateOne = async (f: any, u: any) => (upgraded = [f, u])
+      ;(Customer as any).findById = async () => ({ ...contact, hasAccount: true })
+      const out = await call(verifyOtp, { body: { phone: '0810000077', code: '123456', firstName: 'Aline', password: 'Long-enough-2026' } })
+      assert.ok(!out.error, out.error?.message)
+      assert.deepStrictEqual(upgraded[0], { _id: contact._id })
+      assert.strictEqual(upgraded[1].$set.hasAccount, true)
+      ;(Customer as any).findById = async () => null
+   })
+
+   console.log('\nCompanies from the recruitment pages')
+   await check('a company recruits and stays off the homepage by default; without a logo only off the homepage', async () => {
+      let made: any = null
+      ;(Partner as any).create = async (d: any) => {
+         made = new Partner(d)
+         await made.validate()
+         return made
+      }
+      ;(Partner.prototype as any).populate = async function () {
+         return this
+      }
+      const out = await call(createCompany, { body: { name: 'Kibali Gold', phone: '+243810000000' } })
+      assert.ok(!out.error, out.error?.message)
+      assert.deepStrictEqual([made.recruits, made.showOnHomepage, made.logo], [true, false, ''])
+      assert.deepStrictEqual([out.body.company.name, out.body.company.postings, out.body.company.showOnHomepage], ['Kibali Gold', 0, false])
+      const shown = await call(createCompany, { body: { name: 'Acme', showOnHomepage: true } })
+      assert.strictEqual(shown.error?.name, 'ValidationError', 'a homepage company without a logo was saved')
+      assert.ok(shown.error.errors.logo, 'not the logo')
+      assert.strictEqual(new Partner({ name: 'Old partner' }).validateSync()?.errors.logo?.kind, 'required', 'a partner without showOnHomepage set shows: a logo is required')
+   })
 
    console.log('\nDeleting an account')
    const removedKeys: string[] = []

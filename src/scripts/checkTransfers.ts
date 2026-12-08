@@ -44,7 +44,9 @@ import {
 import { distanceBetween, estimate, haversineKm, sampleRoute } from '../services/transfers/routing.service'
 import { cashDeadlineFor, TRANSFER_CASH_GRACE_MS } from '../services/orders/pricing.service'
 import { Hotel } from '../model/hotelModel'
+import { Listing } from '../model/listingModel'
 import { Restaurant } from '../model/restaurantModel'
+import { Supplier } from '../model/supplierModel'
 import { TransferPlace } from '../model/transferPlaceModel'
 import { Parking } from '../model/vehicleSaleModel'
 import { syncTransferPlaces } from '../services/transfers/placeSync'
@@ -494,36 +496,60 @@ const main = async () => {
    })
 
    console.log('\nPlaces copied from the catalogue (2026-11-09)')
-   await check('published hotels, restaurants and parkings with a position become places; the rest leave', async () => {
+   await check('published hotels, restaurants, parkings, properties and active suppliers with a position become places; the rest leave', async () => {
       const id = () => new Types.ObjectId()
-      const h = id(), r = id(), p = id(), stale = id()
+      const h = id(), r = id(), p = id(), prop = id(), sup = id(), stale = id()
       const rows: Record<string, any[]> = {
          Hotel: [{ _id: h, name: { fr: 'Hôtel Memling' }, city: 'Kinshasa', geo: { lat: -4.3, lng: 15.3 } }],
          Restaurant: [{ _id: r, name: { fr: 'Chez Ntemba' }, city: 'Kinshasa', geo: { lat: -4.31, lng: 15.31 } }, { _id: id(), name: {}, city: 'Kinshasa', geo: { lat: 1, lng: 1 } }],
          Parking: [{ _id: p, name: { fr: 'Parking Gombe' }, city: 'Kinshasa', geo: { lat: -4.32, lng: 15.32 } }],
+         // 2026-12-04: a property by its title; a supplier by its one plain name, as an agency.
+         Listing: [{ _id: prop, vertical: 'PROPERTY', title: { fr: 'Villa Gombe', en: 'Gombe villa' }, city: 'Kinshasa', geo: { lat: -4.305, lng: 15.305 } }],
+         Supplier: [
+            { _id: sup, isActive: true, name: ' Transco ', city: 'Kinshasa', geo: { lat: -4.33, lng: 15.33 } },
+            { _id: id(), isActive: true, name: 'Sans position', city: 'Kinshasa' },
+         ],
       }
       const seen: Record<string, any> = {}
-      for (const model of [Hotel, Restaurant, Parking] as any[]) {
+      for (const model of [Hotel, Restaurant, Parking, Listing, Supplier] as any[]) {
          model.find = (filter: any) => {
             seen[model.modelName] = filter
-            return { select: () => ({ lean: async () => rows[model.modelName] }) }
+            // The filter's own position rule, applied: what "removing the position" relies on.
+            const hits = () => rows[model.modelName].filter((x) => typeof x.geo?.lat === 'number' && typeof x.geo?.lng === 'number')
+            return { select: () => ({ lean: async () => hits() }) }
          }
       }
       let ops: any[] = []
       let deleted: any
+      let linked = [{ _id: 'keep', source: { kind: 'HOTEL', id: h } }, { _id: 'drop', source: { kind: 'RESTAURANT', id: stale } }]
       ;(TransferPlace as any).bulkWrite = async (o: any[]) => (ops = o)
-      ;(TransferPlace as any).find = () => ({ select: () => ({ lean: async () => [{ _id: 'keep', source: { kind: 'HOTEL', id: h } }, { _id: 'drop', source: { kind: 'RESTAURANT', id: stale } }] }) })
+      ;(TransferPlace as any).find = () => ({ select: () => ({ lean: async () => linked }) })
       ;(TransferPlace as any).deleteMany = async (f: any) => (deleted = f)
       const out = await syncTransferPlaces()
       assert.strictEqual(seen.Hotel.status, 'PUBLISHED', 'only published records')
       assert.ok(seen.Parking['geo.lat'], 'only records with a position')
-      assert.deepStrictEqual(out, { linked: 3, removed: 1 }, 'the one without a French name is skipped')
-      assert.deepStrictEqual(ops.map((o) => o.updateOne.update.$set.kind), ['HOTEL', 'RESTAURANT', 'PARKING'])
+      assert.deepStrictEqual([seen.Listing.vertical, seen.Listing.status], ['PROPERTY', 'PUBLISHED'], 'only published properties')
+      assert.deepStrictEqual([seen.Supplier.isActive, seen.Supplier.status], [true, undefined], 'active suppliers (they have no status)')
+      assert.ok(seen.Supplier['geo.lat'] && seen.Supplier.city, 'a supplier needs its town and position')
+      assert.deepStrictEqual(out, { linked: 5, removed: 1 }, 'the one without a French name is skipped')
+      assert.deepStrictEqual(ops.map((o) => o.updateOne.update.$set.kind), ['HOTEL', 'RESTAURANT', 'PARKING', 'PROPERTY', 'AGENCY'])
+      assert.deepStrictEqual(ops[3].updateOne.update.$set.name, { fr: 'Villa Gombe', en: 'Gombe villa' })
+      assert.deepStrictEqual(ops[4].updateOne.update.$set.name, { fr: 'Transco' })
+      assert.deepStrictEqual(ops[4].updateOne.update.$setOnInsert.source, { kind: 'SUPPLIER', id: sup })
       assert.strictEqual(ops[0].updateOne.upsert, true)
       assert.ok(!('isActive' in ops[0].updateOne.update.$set), "the office's on/off is not overwritten")
       assert.deepStrictEqual(deleted, { _id: { $in: ['drop'] } }, 'a place whose record left the catalogue goes')
+
+      // The property and the supplier lose their position: their rows go.
+      linked = [{ _id: 'villa', source: { kind: 'PROPERTY', id: prop } }, { _id: 'agency', source: { kind: 'SUPPLIER', id: sup } }]
+      delete rows.Listing[0].geo
+      rows.Supplier[0].geo = { lat: null, lng: null }
+      deleted = undefined
+      const again = await syncTransferPlaces()
+      assert.deepStrictEqual(again, { linked: 3, removed: 2 })
+      assert.deepStrictEqual(deleted, { _id: { $in: ['villa', 'agency'] } })
    })
-   await check("a customer is never offered a parking's place: not in the list, not as a map point's name (2026-11-27)", async () => {
+   await check("a customer is never offered a parking's place: not in the list, not as a map point's name (2026-11-27); a property's and an agency's are", async () => {
       delete process.env.MAPTILER_KEY // no provider: an unnamed point answers null, never a network call
       const place = (fr: string, kind: string, lat: number, source?: string) => ({
          _id: new Types.ObjectId(), city: 'Kinshasa', name: { fr }, kind, lat, lng: 15.32, isActive: true,
@@ -532,7 +558,9 @@ const main = async () => {
       const parking = place('Parking Gombe', 'PARKING', -4.32, 'PARKING')
       const hotel = place('Hôtel Memling', 'HOTEL', -4.3205, 'HOTEL')
       const own = place('Gare centrale', 'STATION', -4.33)
-      let rows = [parking, hotel, own]
+      const villa = place('Villa Gombe', 'PROPERTY', -4.34, 'PROPERTY')
+      const agency = place('Transco', 'AGENCY', -4.35, 'SUPPLIER')
+      let rows = [parking, hotel, own, villa, agency]
       const offered = (q: any) => rows.filter((p: any) => q['source.kind']?.$ne !== (p.source?.kind ?? null) && p.isActive === q.isActive)
       ;(TransferPlace as any).find = (q: any) => {
          const hits = offered(q)
@@ -544,7 +572,7 @@ const main = async () => {
             handler({ query, params: {}, body: {}, headers: {} }, res, resolve)
          })
       const listed = await answer(listPlaces, { city: 'Kinshasa' })
-      assert.deepStrictEqual(listed.items.map((p: any) => p.name.fr ?? p.name).sort(), ['Gare centrale', 'Hôtel Memling'])
+      assert.deepStrictEqual(listed.items.map((p: any) => p.name.fr ?? p.name).sort(), ['Gare centrale', 'Hôtel Memling', 'Transco', 'Villa Gombe'])
       // The parking is the closest to the point: the hotel 55 m away names it instead.
       const named = await answer(nameMapPoint, { lat: '-4.32', lng: '15.32' })
       assert.strictEqual(named.item?.name?.fr, 'Hôtel Memling', JSON.stringify(named))

@@ -33,6 +33,9 @@ import { recordAudit } from '../../services/auditLog.service'
 import { storage } from '../../services/storage'
 import { cancelRideOfOrder } from '../../services/transfers/rideLifecycle'
 import { releaseVehiclesOf, sellVehiclesOf } from '../../services/vehicleSale.service'
+import { releaseEquipmentOf } from '../../services/equipment.service'
+import { contractKindOf, ensureContract, voidContractsOnCancel } from '../../services/contract.service'
+import { Equipment } from '../../model/equipmentModel'
 import { Parking } from '../../model/vehicleSaleModel'
 import { DutyFreeShop } from '../../model/dutyFreeModel'
 import { resolveLocalized } from '../../model/shared.schema'
@@ -194,16 +197,19 @@ export const getOrder = catchAsync(
  * travel agency) — with the details to reach them, keyed by the line's
  * `listingId`. So whoever is on duty can call the supplier from the booking.
  */
-export const suppliersOf = async (items: { listingId?: unknown }[]) => {
+export const suppliersOf = async (items: { listingId?: unknown; vertical?: string }[]) => {
    const ids = items.map((i) => i.listingId).filter(Boolean)
-   const [hotels, listings, parkings, shops] = await Promise.all([
+   const equipmentIds = items.filter((i) => i.vertical === 'EQUIPMENT').map((i) => i.listingId)
+   const [hotels, listings, parkings, shops, equipment] = await Promise.all([
       Hotel.find({ _id: { $in: ids } }).select('supplier').populate('supplier').lean(),
       Listing.find({ _id: { $in: ids } }).select('supplier').populate('supplier').lean(),
       Parking.find({ _id: { $in: ids } }).select('supplier').populate('supplier').lean(),
       DutyFreeShop.find({ _id: { $in: ids } }).select('name phone address city').lean(),
+      // Equipment: its owner (agency = supplier), the office's to call. Looked up only for equipment lines.
+      equipmentIds.length ? Equipment.find({ _id: { $in: equipmentIds } }).select('owner').populate('owner').lean() : [],
    ])
    const out = new Map<string, SupplierContact>()
-   for (const r of [...hotels, ...listings, ...parkings] as any[]) {
+   for (const r of [...hotels, ...listings, ...parkings, ...equipment.map((e: any) => ({ _id: e._id, supplier: e.owner }))] as any[]) {
       const s = r.supplier
       if (!s?._id) continue
       out.set(String(r._id), {
@@ -325,6 +331,18 @@ export const transitionOrder = catchAsync(
             )
          }
          // Then the documents: confirmed handed over before the booking closes.
+         // Equipment closes with its own step, which moves its stock: the return, or the installation.
+         if (['BOOKED', 'RENTED'].includes((order as any).equipment?.stock)) {
+            return next(
+               new AppError(
+                  (order as any).equipment.mode === 'SALE'
+                     ? 'Confirm the installation to complete this booking'
+                     : 'Confirm the return to complete this booking',
+                  409,
+                  'EQUIPMENT_STEP_REQUIRED'
+               )
+            )
+         }
          if (needsDocuments(order) && !documentsDelivered(order)) {
             return next(
                new AppError(
@@ -345,6 +363,11 @@ export const transitionOrder = catchAsync(
       // when it is handed over — only the one this order reserved.
       if (to === ORDER_STATUS.CANCELLED) await releaseVehiclesOf(order)
       if (to === ORDER_STATUS.COMPLETED) await sellVehiclesOf(order)
+      // Equipment: its units back (booked, or rented before their return); its contract voided unless signed by both.
+      if (to === ORDER_STATUS.CANCELLED) {
+         await releaseEquipmentOf(order, (req as any).admin?.email ?? 'office', 'Booking cancelled')
+         await voidContractsOnCancel(order)
+      }
 
       // App users are told by push. Cancellations are not texted (2026-10-26):
       // for anyone else the delivery log records SKIPPED.
@@ -620,6 +643,8 @@ export const markCashReceived = catchAsync(
       await order.save()
 
       void notifyOrder(NOTIFICATION_EVENTS.PAYMENT_RECEIVED, order._id, { office: 'PAID' })
+      // An equipment or car rental: its contract, made now and pushed to the customer.
+      if (contractKindOf(order)) await ensureContract(order._id)
 
       await recordAudit(req, {
          action: AUDIT_ACTIONS.UPDATE,

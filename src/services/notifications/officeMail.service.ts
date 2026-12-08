@@ -16,7 +16,7 @@ import { day, money, orderLink, travelWhen } from './notify.service'
  * like the panel; every attempt is in the delivery log (channel EMAIL, event
  * OFFICE_<stage>).
  */
-export type BookingStage = 'NEW' | 'NEW_PAID' | 'PAID' | 'DOCUMENTS' | 'COMPLETED'
+export type BookingStage = 'NEW' | 'NEW_PAID' | 'PAID' | 'DOCUMENTS' | 'COMPLETED' | 'CONTRACT_SIGNED' | 'ISSUE'
 
 const SUBJECT: Record<BookingStage, (ref: string) => string> = {
    NEW: (ref) => `New booking ${ref}`,
@@ -24,7 +24,14 @@ const SUBJECT: Record<BookingStage, (ref: string) => string> = {
    PAID: (ref) => `Payment received ${ref}`,
    DOCUMENTS: (ref) => `Documents attached ${ref}`,
    COMPLETED: (ref) => `Booking completed ${ref}`,
+   // Equipment and car rentals (2026-12-04).
+   CONTRACT_SIGNED: (ref) => `Contract signed by the client ${ref}`,
+   ISSUE: (ref) => `Problem reported ${ref}`,
 }
+
+/** The newest timeline entry of this kind: what the e-mail is about. */
+const lastDetail = (order: any, event: string) =>
+   (order.timeline ?? []).filter((t: any) => t.event === event).pop()?.detail ?? ''
 
 const OPENING: Record<BookingStage, (order: any, ride?: unknown) => string> = {
    // NEW is a cash booking; a ride's fare goes to the driver.
@@ -41,7 +48,12 @@ const OPENING: Record<BookingStage, (order: any, ride?: unknown) => string> = {
          (order.documents ?? []).map((d: any) => `${d.kind} v${d.version}`).join(', ')
       }.`,
    COMPLETED: () => 'The booking was marked completed.',
+   CONTRACT_SIGNED: (order) => `The client signed the contract: ${lastDetail(order, 'CONTRACT_CLIENT_SIGNED')}. Sign it for the agency in the admin.`,
+   ISSUE: (order) => `The customer reported a problem: ${lastDetail(order, 'EQUIPMENT_ISSUE_REPORTED')}`,
 }
+
+/** The services as the website names them (2026-12-04); the rest read from their code ("Duty free"). */
+const SERVICE_NAMES: Record<string, string> = { ACTIVITY: 'Tourism', VEHICLE_SALE: 'Cars for sale', PROPERTY: 'Real estate' }
 
 const FOOTER =
    'Sent automatically at each stage of a booking. Change the address in the admin: Settings → Support email.'
@@ -60,7 +72,9 @@ export const officeMail = (stage: BookingStage, order: any, customer: any, ride?
    const first = items[0]
    const rv = ride ? rideVars(ride) : null
    const route = rv ? `${rv.pickup} → ${rv.dropoff}` : ''
-   const vertical = first?.vertical ? first.vertical.charAt(0) + first.vertical.slice(1).toLowerCase().replace(/_/g, ' ') : ''
+   const vertical = first?.vertical
+      ? SERVICE_NAMES[first.vertical] ?? first.vertical.charAt(0) + first.vertical.slice(1).toLowerCase().replace(/_/g, ' ')
+      : ''
    const people = ride?.passengers ?? order.travellers?.length
    const rows: [string, string][] = [
       ['Reference', order.reference],

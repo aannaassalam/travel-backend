@@ -16,6 +16,7 @@ import { Hotel } from '../model/hotelModel'
 import { Listing } from '../model/listingModel'
 import { Location } from '../model/locationModel'
 import { Restaurant } from '../model/restaurantModel'
+import { TransferPlace } from '../model/transferPlaceModel'
 import { Parking, SaleVehicle } from '../model/vehicleSaleModel'
 import { asClient } from '../utils/clientContent'
 
@@ -63,7 +64,25 @@ const hotels = [
    doc('Hotel Spaced', { city: ' kinshasa ' }),
 ]
 const restaurants = [doc('Chez Ntemba'), doc('Resto Archived', { status: 'ARCHIVED' })]
-const parkings = [doc('Parking Limete'), doc('Parking Empty')]
+const parkings = [doc('Parking Limete'), doc('Parking Empty'), doc('Parking Draft', { status: 'INACTIVE' })]
+/** Transfer places: the office's own (no source) and copied ones (a source: already pinned as what they are). */
+const place = (fr: string, kind: string, extra: Record<string, unknown> = {}) => ({
+   _id: new Types.ObjectId(),
+   city: 'Kinshasa',
+   name: { fr, en: `${fr} EN` },
+   kind,
+   lat: -4.38,
+   lng: 15.44,
+   isActive: true,
+   sortOrder: 0,
+   ...extra,
+})
+const places = [
+   place('Aéroport de Ndjili', 'AIRPORT'),
+   place('Gare centrale', 'STATION', { isActive: false }),
+   place('Hotel Fleuve', 'HOTEL', { source: { kind: 'HOTEL', id: new Types.ObjectId() } }),
+   place('Rond-point Victoire', 'LANDMARK', { city: 'Goma' }),
+]
 const listings = [
    { ...doc('Villa Gombe'), name: undefined, title: { fr: 'Villa Gombe' }, vertical: 'PROPERTY', sellPrice: { CDF: 9 } },
    // A pin on a non-property listing (an old import, a hand-made request) is never a map kind.
@@ -76,6 +95,7 @@ const matches = (d: any, q: Record<string, any>) =>
       const value = at(d, k)
       if (v instanceof RegExp) return v.test(String(value ?? ''))
       if (v && typeof v === 'object' && '$type' in v) return typeof value === 'number'
+      if (v && typeof v === 'object' && '$exists' in v) return (value !== undefined) === v.$exists
       return value === v
    })
 
@@ -86,6 +106,7 @@ const finder = (name: string, rows: any[]) => (q: any) => {
    return { select: () => ({ limit: (n: number) => ({ lean: async () => hits.slice(0, n) }) }) }
 }
 ;(Hotel as any).find = finder('Hotel', hotels)
+;(TransferPlace as any).find = finder('TransferPlace', places)
 ;(Restaurant as any).find = finder('Restaurant', restaurants)
 ;(Parking as any).find = finder('Parking', parkings)
 ;(Listing as any).find = finder('Listing', listings)
@@ -94,7 +115,7 @@ const finder = (name: string, rows: any[]) => (q: any) => {
 })
 ;(SaleVehicle as any).aggregate = async () => [{ _id: parkings[0]._id, n: 3 }]
 
-const names = (out: any) => out.items.map((i: any) => i.name.fr).sort()
+const names = (out: any) => out.items.filter((i: any) => !['PARKING', 'OTHER'].includes(i.kind)).map((i: any) => i.name.fr).sort()
 
 const main = async () => {
    console.log('\nTown map checks\n')
@@ -123,16 +144,33 @@ const main = async () => {
       assert.deepStrictEqual((await call({ city: 'Kinshasa', kinds: 'ACTIVITY,CAR' })).items, [])
    })
 
-   await run('a vehicle-sale parking is never pinned, even when asked for (2026-11-27)', async () => {
-      assert.deepStrictEqual((await call({ city: 'Kinshasa', kinds: 'PARKING' })).items, [])
+   await run('a parking is pinned unnamed (2026-12-04): the generic name, its count and the town\'s cars, nothing of its own', async () => {
+      const out = await call({ city: 'Kinshasa', kinds: 'PARKING' })
+      assert.strictEqual(out.items.length, 2, 'only the published parkings')
+      const [limete, empty] = out.items
+      assert.deepStrictEqual(Object.keys(limete).sort(), ['id', 'kind', 'lat', 'link', 'lng', 'name', 'vehicleCount'])
+      assert.strictEqual(limete.name.fr, 'Parking — voitures à vendre')
+      assert.deepStrictEqual(Object.keys(limete.name).sort(), ['ar', 'en', 'es', 'fr', 'pt', 'ru', 'zh'], 'the name in every language')
+      assert.deepStrictEqual([limete.vehicleCount, empty.vehicleCount], [3, 0])
+      assert.strictEqual(limete.link, '/vehicles?city=Kinshasa')
       const all = JSON.stringify(await call({ city: 'Kinshasa' }))
-      assert.ok(!all.includes('Parking') && !all.includes('PARKING'), `a parking reached the map — ${all}`)
-      assert.strictEqual(asked.Parking, undefined, 'the map read the parkings')
+      assert.ok(!/Limete|Parking Empty|\/uploads\/Parking|\+243/.test(all), `a parking's own name, photo or phone reached the map — ${all}`)
+      assert.strictEqual(asked.Parking.status, 'PUBLISHED')
+   })
+
+   await run("OTHER: the office's own active places of the town, with their kind and no link", async () => {
+      const out = await call({ city: 'Kinshasa', kinds: 'OTHER' })
+      assert.deepStrictEqual(out.items.map((i: any) => [i.name.fr, i.placeKind]), [['Aéroport de Ndjili', 'AIRPORT']], 'a switched-off, copied or other-town place')
+      assert.deepStrictEqual(Object.keys(out.items[0]).sort(), ['id', 'kind', 'lat', 'lng', 'name', 'placeKind'])
+      assert.deepStrictEqual(out.items[0].name, { fr: 'Aéroport de Ndjili', en: 'Aéroport de Ndjili EN' })
+      assert.strictEqual(out.items[0].kind, 'OTHER')
+      assert.deepStrictEqual([out.items[0].lat, out.items[0].lng], [-4.38, 15.44])
+      assert.deepStrictEqual((await call({ city: 'Goma', kinds: 'other' })).items.map((i: any) => i.placeKind), ['LANDMARK'])
    })
 
    await run('each item is exactly the public fields: no price, cost, supplier or contact', async () => {
       const out = await call({ city: 'Kinshasa' })
-      const allowed = new Set(['id', 'kind', 'name', 'slug', 'lat', 'lng', 'image', 'subtitle'])
+      const allowed = new Set(['id', 'kind', 'name', 'slug', 'lat', 'lng', 'image', 'subtitle', 'vehicleCount', 'link', 'placeKind'])
       for (const item of out.items) {
          const extra = Object.keys(item).filter((k) => !allowed.has(k))
          assert.deepStrictEqual(extra, [], `${item.name.fr} carries ${extra}`)

@@ -20,7 +20,7 @@ import { sendResponse } from '../../utils/response'
 const ENTITY = 'Partner'
 /** Where the logos are stored: the upload route pins it, the save checks it. */
 const LOGO_FOLDER = 'partners'
-const EDITABLE = [
+export const EDITABLE = [
    'name',
    'logo',
    'website',
@@ -35,7 +35,7 @@ const EDITABLE = [
    'address',
 ] as const
 
-const partnerFields: FieldMap<IPartner> = {
+export const partnerFields: FieldMap<IPartner> = {
    id: (p) => p._id.toString(),
    name: (p) => p.name,
    logo: (p) => p.logo,
@@ -75,8 +75,10 @@ export const checkPartner = (body: Record<string, any>) => {
    }
    // It goes into a page every visitor loads: only what the logo upload on
    // this screen hands back — our storage, this folder, a generated name — as
-   // the website's own pictures are checked (see `isOwnPublicFile`).
-   if (body.logo !== undefined && !isOwnPublicFile(body.logo, LOGO_FOLDER, '(\\.[a-z0-9]{1,5})?')) {
+   // the website's own pictures are checked (see `isOwnPublicFile`). Blank is
+   // allowed (2026-12-04): the model then keeps the company off the homepage.
+   if (body.logo === null) body.logo = ''
+   if (body.logo !== undefined && body.logo !== '' && !isOwnPublicFile(body.logo, LOGO_FOLDER, '(\\.[a-z0-9]{1,5})?')) {
       throw new AppError('Logo: upload the picture from this screen', 400)
    }
    if (body.website !== undefined) {
@@ -114,7 +116,7 @@ export const checkPartner = (body: Record<string, any>) => {
 }
 
 /** The company type, when one is set, must be in the list. */
-const checkCompanyType = async (body: Record<string, any>) => {
+export const checkCompanyType = async (body: Record<string, any>) => {
    if (body.companyType && !(await CompanyType.exists({ _id: body.companyType }))) {
       throw new AppError('Company type: choose one from the list', 400)
    }
@@ -131,9 +133,8 @@ export const listPartners = catchAsync(async (_req: Request, res: Response) => {
 
 export const createPartner = catchAsync(async (req: Request, res: Response) => {
    const body = pick(req.body, EDITABLE)
-   // Both are required; blank so the check names the missing one.
+   // The name is required; blank so the check names it. The logo, to show on the homepage (the model).
    body.name ??= ''
-   body.logo ??= ''
    checkPartner(body)
    await checkCompanyType(body)
    const partner = await createDoc<IPartner>(req, Partner, body, { entityType: ENTITY })

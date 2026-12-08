@@ -7,6 +7,7 @@ import {
 } from '../constants/domain.constants'
 import { CAR_RATES, OPTIONAL_CAR_RATES } from '../services/orders/rental.service'
 import { hasTimetable } from '../services/orders/schedule.service'
+import { keepTransferPlacesInStep } from './placeSyncHook'
 import {
    baseAmount,
    keepTagTranslations,
@@ -563,5 +564,8 @@ listingSchema.methods.publishBlockers = function (): string[] {
    }
    return b
 }
+
+// A property is a transfer pick-up place too (2026-12-04); other listings stand nowhere.
+keepTransferPlacesInStep(listingSchema, (doc) => doc.vertical === VERTICALS.PROPERTY)
 
 export const Listing = mongoose.model<IListing>('Listing', listingSchema)

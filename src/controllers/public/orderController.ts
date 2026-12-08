@@ -32,6 +32,7 @@ import {
    RequestedItem,
    cashDeadlineFor,
    priceDelivery,
+   priceInstallation,
    priceItem,
    priceProcessingFee,
    settle,
@@ -45,6 +46,14 @@ import {
    onlineMinimumMinor,
 } from '../../services/payments/maxicash.service'
 import { releaseVehicle, reserveVehicle, vehicleSaleRefusal } from '../../services/vehicleSale.service'
+import {
+   equipmentRefusal,
+   MAX_EQUIPMENT_QUANTITY,
+   parseInstallation,
+   reserveEquipment,
+   unavailableMessage,
+   unbookEquipment,
+} from '../../services/equipment.service'
 import { nudge } from './paymentController'
 import { NOTIFICATION_EVENTS } from '../../model/enquiryModel'
 import AppError from '../../utils/appError'
@@ -227,6 +236,9 @@ export const createOrder = catchAsync(
       // A vehicle is bought alone, one at a time.
       const vehicleRefusal = vehicleSaleRefusal(items)
       if (vehicleRefusal) return next(new AppError(vehicleRefusal[0], 400, vehicleRefusal[1]))
+      // Equipment too: one equipment per order, any quantity, nothing else.
+      const equipmentAlone = equipmentRefusal(items)
+      if (equipmentAlone) return next(new AppError(equipmentAlone[0], 400, equipmentAlone[1]))
       if (!contact?.firstName || !contact?.lastName) {
          return next(new AppError('Contact first and last name are required', 400))
       }
@@ -362,7 +374,9 @@ export const createOrder = catchAsync(
          priced = await Promise.all(
             (items as RequestedItem[]).map((i) => {
                const quantity = Number(i.quantity)
-               if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+               // Equipment is counted stock (scaffolding goes by the dozen); everything else, twenty at most.
+               const most = i.vertical === VERTICALS.EQUIPMENT ? MAX_EQUIPMENT_QUANTITY : 20
+               if (!Number.isInteger(quantity) || quantity < 1 || quantity > most) {
                   throw new Error('INVALID_QUANTITY')
                }
                return priceItem({ ...i, quantity })
@@ -517,6 +531,24 @@ export const createOrder = catchAsync(
          return next(new AppError('A transfer is booked on its own: one ride per order', 400, 'TRANSFER_ALONE'))
       }
 
+      /**
+       * --- 1d. Equipment (2026-12-04): rented, or sold and installed ---------
+       *
+       * A sale says where and when to install it, and its installation fee is
+       * a line of its own. Its stock is booked at step 2.
+       */
+      const equipmentLine = priced.find((p) => p.vertical === VERTICALS.EQUIPMENT)
+      let installation: ReturnType<typeof parseInstallation> | undefined
+      if (equipmentLine?.equipment?.mode === 'SALE') {
+         try {
+            installation = parseInstallation(req.body?.installation)
+         } catch (err) {
+            return next(err)
+         }
+         const installLine = priceInstallation(equipmentLine)
+         if (installLine) priced.push(installLine)
+      }
+
       // --- 2. Hold the stock ------------------------------------------------
       /**
        * Only cars and activities are sold from a counted stock. Hotel rooms
@@ -548,6 +580,24 @@ export const createOrder = catchAsync(
       if (vehicleLine && !(await reserveVehicle(vehicleLine.roomTypeId!, orderId))) {
          await rollback(taken)
          return next(new AppError('One of these items is no longer available', 409, 'ITEM_UNAVAILABLE'))
+      }
+
+      /**
+       * Equipment: its units booked for this order in one conditional update
+       * (available ≥ quantity), or a 409 saying how many are left — sent in
+       * the body, as POLICY_CHANGED is, so it reaches the client in production.
+       */
+      if (equipmentLine) {
+         const held = await reserveEquipment(equipmentLine.listingId, equipmentLine.quantity, orderId)
+         if (!held.ok) {
+            await rollback(taken)
+            return res.status(409).json({
+               status: 'fail',
+               message: unavailableMessage(held.available),
+               code: 'EQUIPMENT_UNAVAILABLE',
+               available: held.available,
+            })
+         }
       }
 
       try {
@@ -733,8 +783,18 @@ export const createOrder = catchAsync(
                     processingFeeCharged: feeLine.lineTotalByCurrency[chargedCurrency] ?? feeLine.lineTotal,
                  }
                : {}),
-            // Where a vehicle is collected, as the customer is told it now.
-            pickup: vehicleLine?.pickup,
+            // Where a vehicle (or rented equipment) is collected, as the customer is told it now.
+            pickup: vehicleLine?.pickup ?? equipmentLine?.pickup,
+            installation,
+            // Equipment: its mode, its units booked, and the rates and deposit agreed now (invoices, contract).
+            equipment: equipmentLine?.equipment
+               ? {
+                    mode: equipmentLine.equipment.mode,
+                    stock: 'BOOKED',
+                    rates: equipmentLine.equipment.rates.length ? equipmentLine.equipment.rates : undefined,
+                    deposit: equipmentLine.equipment.deposit,
+                 }
+               : undefined,
             ...(international ? { visaConfirmedAt: new Date() } : {}),
             travelDate: priced.find((p) => p.startDate)?.startDate,
             timeline: [
@@ -782,6 +842,7 @@ export const createOrder = catchAsync(
          // Never leave stock held — a vehicle reserved, or a ride waiting — for an order that does not exist.
          await rollback(taken)
          if (vehicleLine) await releaseVehicle(vehicleLine.roomTypeId, orderId)
+         if (equipmentLine) await unbookEquipment(equipmentLine.listingId, equipmentLine.quantity, orderId)
          if (ride && !ride.order) await Ride.deleteOne({ _id: ride._id }).catch(() => undefined)
          throw err
       }

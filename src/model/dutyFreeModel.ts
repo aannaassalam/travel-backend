@@ -9,8 +9,10 @@ import { baseAmount, Localized, localizedField, Money, moneyField, videoField } 
  *   DutyFreeCategory  →  DutyFreeShop  →  DutyFreeProduct
  *   DutyFreePoint                          where an order is delivered
  *
- * Customers browse categories, not shops: a category lists the products of
- * every published shop in it. Shaped like restaurants (a shop is a kitchen, a
+ * Customers browse categories, not shops. Since 2026-12-04 a product names its
+ * own category; one from before (none of its own) belongs to its shop's
+ * categories — `productCategories`. A shop's categories are kept for that
+ * legacy rule only; the panel no longer edits them. Shaped like restaurants (a shop is a kitchen, a
  * product a dish): an "in stock" switch, no counted stock, a processing fee
  * per shop. Shops and products are archived, not removed, unless the office
  * deletes them for good; an order keeps its own copy of what it sold.
@@ -59,7 +61,7 @@ export interface IDutyFreeShop extends Document {
    name: Localized
    description: Localized
    slug: string
-   /** At least one to publish; its products are listed under each. */
+   /** Legacy (before 2026-12-04): where its products with no category of their own are listed. */
    categories: Types.ObjectId[]
    /**
     * Before 2026-11-27 a shop had one category. Not migrated (live data waits
@@ -115,7 +117,6 @@ shopSchema.pre('save', function () {
 shopSchema.methods.publishBlockers = function (): string[] {
    const b: string[] = []
    if (!this.name?.fr) b.push('French name is required')
-   if (!shopCategories(this).length) b.push('Choose at least one category')
    if (!this.city) b.push('City is required')
    return b
 }
@@ -127,6 +128,8 @@ export const DutyFreeShop = mongoose.model<IDutyFreeShop>('DutyFreeShop', shopSc
 export interface IDutyFreeProduct extends Document {
    _id: Types.ObjectId
    shop: Types.ObjectId
+   /** Required from the panel since 2026-12-04; unset on older products (their shop's categories). */
+   category?: Types.ObjectId
    name: Localized
    description: Localized
    costPrice: Money
@@ -147,6 +150,7 @@ export interface IDutyFreeProduct extends Document {
 const productSchema = new Schema<IDutyFreeProduct>(
    {
       shop: { type: Schema.Types.ObjectId, ref: 'DutyFreeShop', required: true, index: true },
+      category: { type: Schema.Types.ObjectId, ref: 'DutyFreeCategory', index: true },
       name: localizedField({ required: true }),
       description: localizedField(),
       costPrice: moneyField({ required: true }),
@@ -163,6 +167,18 @@ const productSchema = new Schema<IDutyFreeProduct>(
 )
 
 productSchema.index({ shop: 1, sortOrder: 1 })
+
+/** A product's categories: its own, or (one from before 2026-12-04, none of its own) its shop's. */
+export const productCategories = (p: { category?: unknown }, shop?: { categories?: unknown[]; category?: unknown } | null): any[] =>
+   p.category ? [p.category] : shop ? shopCategories(shop) : []
+
+/**
+ * Products in a category, as a query: those naming it, and those naming none
+ * whose shop is in it (`legacyShops`: the ids of the shops in it, by `shopCategories`).
+ */
+export const productsInCategory = (id: unknown, legacyShops: unknown[]) => ({
+   $or: [{ category: id }, { category: null, shop: { $in: legacyShops } }],
+})
 
 productSchema.virtual('marginBase').get(function (this: IDutyFreeProduct) {
    return baseAmount(this.sellPrice) - baseAmount(this.costPrice)

@@ -1,6 +1,8 @@
 import express from 'express'
 
 import * as jobs from '../../../controllers/admin/jobsController'
+import { partnerLogosOnly } from '../../../controllers/admin/partnerController'
+import { handleUploadErrors, uploadFiles, uploadMiddleware } from '../../../controllers/admin/uploadController'
 import { boundPagination, requirePermission, requireStepUp } from '../../../middleware/adminAuth'
 import { visaDocumentsUpload, visaUploadErrors } from '../../../services/visa.service'
 
@@ -29,6 +31,7 @@ export const mountJobRoutes = (router: express.Router) => {
 
    // --- Recruiters ---------------------------------------------------------
    router.get('/jobs/recruiters', read, jobs.listRecruiters)
+   router.post('/jobs/recruiters', write, jobs.addRecruiter)
    router.post('/jobs/recruiters/:id/decision', write, jobs.decideRecruiter)
    router.post('/jobs/recruiters/:id/revoke', write, jobs.revokeRecruiter)
 
@@ -61,6 +64,13 @@ export const mountJobRoutes = (router: express.Router) => {
    // --- Statistics and reports ---------------------------------------------
    router.get('/jobs/stats', read, jobs.getJobStats)
    router.get('/jobs/companies', read, jobs.listCompanies)
+   // Companies (Partners) from the recruitment pages (2026-12-04). The logo as
+   // the Partners page uploads it — permission before any byte is buffered,
+   // pinned to the partners' public folder — under jobs:write.
+   router.post('/jobs/companies/logo', write, uploadMiddleware, handleUploadErrors, partnerLogosOnly, uploadFiles)
+   router.post('/jobs/companies', write, jobs.createCompany)
+   router.put('/jobs/companies/:id', write, jobs.updateCompany)
+   router.patch('/jobs/companies/:id', write, jobs.updateCompany)
    router.get('/jobs/reports/company/:partnerId', read, jobs.companyReport)
    router.get('/jobs/reports/posting/:id', read, jobs.postingReport)
 }

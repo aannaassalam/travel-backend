@@ -35,7 +35,7 @@ const shopBlock = (s: any) =>
         }
       : undefined
 
-/** A product read with its shop (`shop` a shop document). */
+/** A product read with its shop and category (`shop`, `category` documents). */
 const productFields: FieldMap<any> = {
    id: (p) => p._id.toString(),
    name: (p) => toLocalized(p.name),
@@ -47,6 +47,8 @@ const productFields: FieldMap<any> = {
    /** "In stock": an out-of-stock product stays listed, greyed and unorderable. */
    isAvailable: (p) => p.isAvailable !== false,
    shop: (p) => shopBlock(p.shop),
+   /** Its category (a category document: its own, or a legacy product's shop's first); null when neither. */
+   category: (p) => (p.category?._id ? { id: p.category._id.toString(), name: toLocalized(p.category.name) } : null),
 }
 
 export const presentDutyFreeProducts = (p: any[]) => presentList(p, productFields)

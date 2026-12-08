@@ -77,9 +77,12 @@ const withNames = (q: any) => q.populate('category', 'name').populate('company',
 
 // ============================================================== no sign-in
 
-/** GET /jobs/meta */
+/**
+ * GET /jobs/meta — `companyTypes[].openCount` (2026-12-04): OPEN postings whose
+ * company is of that type now (the company's current type, not the copy on the posting).
+ */
 export const getJobsMeta = catchAsync(async (_req: Request, res: Response) => {
-   const [categories, types, openByCategory, profilesByCategory, cities, openPostings, profiles] = await Promise.all([
+   const [categories, types, openByCategory, profilesByCategory, cities, openPostings, profiles, openByType] = await Promise.all([
       JobCategory.find({ isActive: true }).sort({ sortOrder: 1, 'name.fr': 1 }).limit(300),
       CompanyType.find({ isActive: true }).sort({ sortOrder: 1, 'name.fr': 1 }).limit(300),
       JobPosting.aggregate([{ $match: { status: POSTING_STATUS.OPEN } }, { $group: { _id: '$category', n: { $sum: 1 } } }]),
@@ -91,10 +94,16 @@ export const getJobsMeta = catchAsync(async (_req: Request, res: Response) => {
       JobPosting.distinct('city', { status: POSTING_STATUS.OPEN }),
       JobPosting.countDocuments({ status: POSTING_STATUS.OPEN }),
       CandidateProfile.countDocuments({ isActive: true }),
+      JobPosting.aggregate([
+         { $match: { status: POSTING_STATUS.OPEN } },
+         { $lookup: { from: Partner.collection.collectionName, localField: 'company', foreignField: '_id', as: 'c' } },
+         { $group: { _id: { $first: '$c.companyType' }, n: { $sum: 1 } } },
+      ]),
    ])
    const count = (rows: any[]) => new Map(rows.map((r) => [String(r._id), r.n as number]))
    const open = count(openByCategory)
    const pool = count(profilesByCategory)
+   const openOfType = count(openByType)
    return sendResponse(res, 200, 'OK', {
       categories: categories.map((c) => ({
          id: String(c._id),
@@ -102,15 +111,20 @@ export const getJobsMeta = catchAsync(async (_req: Request, res: Response) => {
          openCount: open.get(String(c._id)) ?? 0,
          profileCount: pool.get(String(c._id)) ?? 0,
       })),
-      companyTypes: types.map((t) => ({ id: String(t._id), name: textOut(t.name) })),
+      companyTypes: types.map((t) => ({ id: String(t._id), name: textOut(t.name), openCount: openOfType.get(String(t._id)) ?? 0 })),
       cities: (cities as string[]).filter(Boolean).sort((a, b) => a.localeCompare(b, 'fr')),
       totals: { openPostings, profiles },
    })
 })
 
-/** GET /jobs?category=&city=&contract=&q=&page=&limit= — OPEN postings, newest first. */
+/**
+ * GET /jobs?companyType=&category=&city=&contract=&q=&page=&limit= — OPEN postings, newest first.
+ * `companyType` (2026-12-04): of the companies of that type now; `category` kept for old links.
+ */
 export const listJobs = catchAsync(async (req: Request, res: Response) => {
    const filter: Record<string, any> = { status: POSTING_STATUS.OPEN }
+   const companyType = anId(req.query.companyType)
+   if (companyType) filter.company = { $in: await Partner.distinct('_id', { companyType }) }
    const category = anId(req.query.category)
    if (category) filter.category = category
    const city = cleanText(req.query.city, 80)

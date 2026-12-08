@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Types } from 'mongoose'
+import { keepTransferPlacesInStep } from './placeSyncHook'
 
 /**
  * Who the office buys from: a hotel, an airline or bus company (the "travel
@@ -20,6 +21,13 @@ export interface ISupplier extends Document {
    notes: string
    /** Switched off rather than deleted while anything still points at it. */
    isActive: boolean
+   /**
+    * Optional (2026-12-04): its town (a Locations name) and its map position,
+    * the shape hotels use. With both, an active supplier is a transfer pick-up
+    * place too (kind AGENCY, services/transfers/placeSync).
+    */
+   city?: string
+   geo?: { lat: number; lng: number }
    /** Written only by the upload and remove routes, never from a request body. */
    documents: Types.DocumentArray<ISupplierDocument>
    createdAt: Date
@@ -46,6 +54,8 @@ const supplierSchema = new Schema<ISupplier>(
       address: { type: String, default: '', trim: true, maxlength: 500 },
       notes: { type: String, default: '', trim: true, maxlength: 2000 },
       isActive: { type: Boolean, default: true, index: true },
+      city: { type: String, default: '', trim: true, maxlength: 80 },
+      geo: { lat: Number, lng: Number },
       documents: {
          type: [
             {
@@ -62,5 +72,7 @@ const supplierSchema = new Schema<ISupplier>(
    },
    { timestamps: true, optimisticConcurrency: true }
 )
+
+keepTransferPlacesInStep(supplierSchema)
 
 export const Supplier = mongoose.model<ISupplier>('Supplier', supplierSchema)

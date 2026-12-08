@@ -26,6 +26,9 @@ const money = (base: number, currency?: string, charged?: number) => {
    return out
 }
 
+/** Lines rented from a pick-up time to a return time. */
+const HOURLY = new Set(['CAR', 'EQUIPMENT'])
+
 const itemFields = (currency: string, orderTotalBase: number, chargedTotal: number) => {
    /** Split the charged total across lines in proportion to their francs. */
    const share = (lineBase: number) =>
@@ -42,12 +45,12 @@ const itemFields = (currency: string, orderTotalBase: number, chargedTotal: numb
          ['BUS', 'FLIGHT'].includes(i.vertical) && i.passengers
             ? i.startDate?.toISOString?.().slice(11, 16)
             : undefined,
-      /** A car hired by the hour: the hours, and the pick-up and return times, "HH:MM". */
+      /** A car (or equipment) hired by the hour: the hours, and the pick-up and return times, "HH:MM". */
       rentalHours: (i) => i.rentalHours,
       pickupTime: (i) =>
-         i.vertical === 'CAR' && i.rentalHours ? i.startDate?.toISOString?.().slice(11, 16) : undefined,
+         HOURLY.has(i.vertical) && i.rentalHours ? i.startDate?.toISOString?.().slice(11, 16) : undefined,
       returnTime: (i) =>
-         i.vertical === 'CAR' && i.rentalHours ? i.endDate?.toISOString?.().slice(11, 16) : undefined,
+         HOURLY.has(i.vertical) && i.rentalHours ? i.endDate?.toISOString?.().slice(11, 16) : undefined,
       origin: (i) => i.origin,
       destination: (i) => i.destination,
       /** A vehicle for sale: its stock reference, the page it is at (`roomTypeId` is the vehicle). */
@@ -104,12 +107,39 @@ const deliveryFields: FieldMap<any> = {
 /** Where a vehicle for sale is collected: the parking as the customer was told it (the line's listingId is the same parking). */
 const pickupFields: FieldMap<any> = {
    parkingId: (p) => p.parkingId?.toString(),
-   name: (p) => textOut(p.name),
+   // (absent on an equipment collection place, which has no name or hours)
+   name: (p) => (p.name ? textOut(p.name) : undefined),
    city: (p) => p.city,
    address: (p) => p.address,
    phone: (p) => p.phone,
-   openingHours: (p) => textOut(p.openingHours),
+   openingHours: (p) => (p.openingHours ? textOut(p.openingHours) : undefined),
    geo: (p) => (typeof p.geo?.lat === 'number' ? { lat: p.geo.lat, lng: p.geo.lng } : undefined),
+}
+
+/**
+ * Equipment (2026-12-04): where rented equipment is collected is the town
+ * until the booking is PAID, then the address and the pin. Owner data never
+ * reaches an order at all.
+ */
+const pickupShown = (o: any) =>
+   (o.items ?? []).some((i: any) => i.vertical === 'EQUIPMENT') && o.paymentStatus !== 'PAID'
+      ? { city: o.pickup.city }
+      : o.pickup
+
+/** An equipment sale: where and when it is to be installed, as the customer asked. */
+const installationFields: FieldMap<any> = {
+   address: (x) => x.address,
+   city: (x) => x.city || undefined,
+   preferredDate: (x) => x.preferredDate?.toISOString?.().slice(0, 10),
+   notes: (x) => x.notes || undefined,
+}
+
+/** An equipment order: rented or sold, the deposit (francs, all units; never charged online), and when it came back or was installed. */
+const equipmentFields: FieldMap<any> = {
+   mode: (x) => x.mode,
+   deposit: (x) => (x.deposit > 0 ? x.deposit : undefined),
+   returnedAt: (x) => x.returnedAt?.toISOString?.(),
+   installedAt: (x) => x.installedAt?.toISOString?.(),
 }
 
 const consentFields: FieldMap<any> = {
@@ -201,7 +231,9 @@ export const presentOrder = (o: any, ride?: any) => {
       // Part of the total: francs, and in `chargedCurrency` as `delivery.feeCharged`. Absent when none.
       processingFee: o.processingFee || undefined,
       processingFeeCharged: o.processingFee ? o.processingFeeCharged : undefined,
-      pickup: o.pickup ? present(o.pickup, pickupFields) : undefined,
+      pickup: o.pickup ? present(pickupShown(o), pickupFields) : undefined,
+      installation: o.installation?.address ? present(o.installation, installationFields) : undefined,
+      equipment: o.equipment?.mode ? present(o.equipment, equipmentFields) : undefined,
       consent: o.consent ? present(o.consent, consentFields) : undefined,
       documents: currentDocuments(o.documents).map((d: any) => ({
          id: d._id?.toString(),

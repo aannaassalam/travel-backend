@@ -175,6 +175,27 @@ const orderDetailFields = (suppliers?: Map<string, SupplierContact>): FieldMap<I
            }
          : undefined
    },
+   /** An equipment sale: where and when to install it. */
+   installation: (o) => {
+      const x = (o as any).installation
+      return x?.address
+         ? { address: x.address, city: x.city, preferredDate: x.preferredDate, notes: x.notes }
+         : undefined
+   },
+   /** An equipment order: RENTAL or SALE, where its units stand (BOOKED, RENTED, RETURNED, SOLD, RELEASED), the agreed rates and deposit (francs). */
+   equipment: (o) => {
+      const x = (o as any).equipment
+      return x?.mode
+         ? {
+              mode: x.mode,
+              stock: x.stock,
+              rates: (x.rates ?? []).map((r: any) => ({ hours: r.hours, sell: r.sell })),
+              deposit: x.deposit ?? 0,
+              returnedAt: x.returnedAt,
+              installedAt: x.installedAt,
+           }
+         : undefined
+   },
    consent: (o) =>
       o.consent
          ? {

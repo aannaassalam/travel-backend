@@ -609,6 +609,8 @@ function buildProperties() {
             },
             status: LISTING_STATUS.PUBLISHED,
             city,
+            // The first two of each town on the map, and transfer pick-up places (2026-12-04).
+            ...(v < 2 ? { geo: nearCity(city) } : {}),
             images: gallery(img.property, 3),
             // Property has no inventory quantity and no checkout (§1.1 archetype C).
             costPrice: money(0),
@@ -819,6 +821,10 @@ const run = async () => {
    ]
    for (const l of listings) if (l.supplier) l.supplier = await supplierId(l.supplier)
    await Listing.insertMany(listings, { ordered: false })
+   // Each town's tour agency with its town and position (2026-12-04): a transfer pick-up place (AGENCY).
+   for (const city of Object.keys(CITY_CENTRES)) {
+      await Supplier.updateOne({ name: `${city} Tours` }, { $set: { city, geo: nearCity(city) } })
+   }
 
    const hotelStats = await buildHotels(supplierId)
 

@@ -428,7 +428,7 @@ const placeFields: FieldMap<ITransferPlace> = {
    lng: (p) => p.lng,
    isActive: (p) => p.isActive,
    sortOrder: (p) => p.sortOrder,
-   // Copied from a hotel, restaurant or parking: edited there, not here.
+   // Copied from a hotel, restaurant, parking, property or supplier: edited there, not here.
    source: (p) => (p.source ? { kind: p.source.kind, id: String(p.source.id) } : undefined),
    version: (p) => (p as any).__v,
    updatedAt: (p) => p.updatedAt,
@@ -473,7 +473,7 @@ export const createPlace = catchAsync(async (req: Request, res: Response) => {
 
 export const updatePlace = catchAsync(async (req: Request, res: Response) => {
    let body = pick(req.body, PLACE_FIELDS)
-   // A copied place follows its hotel, restaurant or parking: only on/off and order are the office's.
+   // A copied place follows its hotel, restaurant, parking, property or supplier: only on/off and order are the office's.
    const linked = await TransferPlace.exists({ _id: req.params.id, 'source.id': { $exists: true } })
    if (linked) body = pick(body, ['isActive', 'sortOrder'] as const)
    checkPlace(body)
@@ -486,7 +486,7 @@ export const deletePlace = catchAsync(async (req: Request, res: Response, next: 
    if (!isValidObjectId(req.params.id)) return next(notFound('Place'))
    if (await TransferPlace.exists({ _id: req.params.id, 'source.id': { $exists: true } })) {
       return next(
-         new AppError('This place comes from a hotel, restaurant or parking: switch it off instead', 409, 'PLACE_LINKED')
+         new AppError('This place comes from a hotel, restaurant, parking, property or supplier: switch it off instead', 409, 'PLACE_LINKED')
       )
    }
    await deleteDoc(req, TransferPlace, { _id: req.params.id }, { entityType: PLACE })

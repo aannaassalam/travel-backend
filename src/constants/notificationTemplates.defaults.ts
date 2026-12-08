@@ -203,4 +203,29 @@ export const NOTIFICATION_TEMPLATE_DEFAULTS: { event: string; body: Localized }[
          en: 'New candidates are waiting for your evaluation on "{{job_title}}" ({{job_ref}}).',
       },
    },
+   // Equipment and car rentals (2026-12-04): push only, never texted.
+   {
+      event: NOTIFICATION_EVENTS.CONTRACT_READY,
+      body: {
+         fr: 'Le contrat de votre réservation {{order_ref}} ({{listing_title}}) est prêt : lisez-le et signez-le depuis votre réservation.',
+         en: 'The contract for your booking {{order_ref}} ({{listing_title}}) is ready: read and sign it from your booking.',
+         pt: 'O contrato da sua reserva {{order_ref}} ({{listing_title}}) está pronto: leia-o e assine-o a partir da sua reserva.',
+         es: 'El contrato de su reserva {{order_ref}} ({{listing_title}}) está listo: léalo y fírmelo desde su reserva.',
+         zh: '您的预订 {{order_ref}}（{{listing_title}}）的合同已准备好：请在预订页面阅读并签署。',
+         ar: 'عقد حجزك {{order_ref}} ({{listing_title}}) جاهز: اقرأه ووقّعه من صفحة حجزك.',
+         ru: 'Договор по вашему бронированию {{order_ref}} ({{listing_title}}) готов: прочитайте и подпишите его на странице бронирования.',
+      },
+   },
+   {
+      event: NOTIFICATION_EVENTS.EQUIPMENT_ISSUE_UPDATE,
+      body: {
+         fr: 'Votre signalement sur la réservation {{order_ref}} ({{listing_title}}) a été mis à jour. Ouvrez la réservation pour voir la réponse.',
+         en: 'Your report on booking {{order_ref}} ({{listing_title}}) has been updated. Open the booking to see the answer.',
+         pt: 'A sua comunicação sobre a reserva {{order_ref}} ({{listing_title}}) foi atualizada. Abra a reserva para ver a resposta.',
+         es: 'Su aviso sobre la reserva {{order_ref}} ({{listing_title}}) se ha actualizado. Abra la reserva para ver la respuesta.',
+         zh: '您就预订 {{order_ref}}（{{listing_title}}）提交的问题已更新。请打开预订查看回复。',
+         ar: 'تم تحديث بلاغك بشأن الحجز {{order_ref}} ({{listing_title}}). افتح الحجز لرؤية الرد.',
+         ru: 'Ваше обращение по бронированию {{order_ref}} ({{listing_title}}) обновлено. Откройте бронирование, чтобы увидеть ответ.',
+      },
+   },
 ]

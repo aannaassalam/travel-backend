@@ -10,6 +10,7 @@ import { Order } from '../../model/orderModel'
 import { getSettings } from '../../model/settingsModel'
 import { notifyOrder } from '../notifications/notify.service'
 import { commitOrderStock } from '../orders/inventory.service'
+import { contractKindOf, ensureContract } from '../contract.service'
 import { SettlementOutcome, checkPaymentStatus, maxicashEnabled } from './maxicash.service'
 
 /**
@@ -179,6 +180,8 @@ export const settle = (
          // No text for a payment (2026-11-09): one SMS only, at completion.
          filedForCash ? { office: 'PAID' } : { office: 'NEW_PAID' }
       )
+      // An equipment or car rental: its contract (never throws).
+      if (contractKindOf(order)) await ensureContract(order._id)
    })
 
 /* ------------------------------------------------------ asking MaxiCash */

@@ -105,6 +105,9 @@ const seed = async () => {
    const [mine, bank] = partners
    await Partner.updateOne({ _id: mine._id }, { $set: { recruits: true, companyType: type('Mining')._id, phone: '+243990000101', email: 'rh@lualaba-mining.example', address: 'Avenue de la Mine 1, Kolwezi' } })
    await Partner.updateOne({ _id: bank._id }, { $set: { recruits: true, companyType: type('Bank / finance')._id, phone: '+243990000102', email: 'rh@kivu-finance.example', address: 'Boulevard du 30 Juin 40, Kinshasa' } })
+   // A company added only for recruitment (2026-12-04): no logo, off the homepage.
+   await Partner.deleteMany({ name: 'Hôtellerie du Fleuve SARL' })
+   const hotelCo = await Partner.create({ name: 'Hôtellerie du Fleuve SARL', showOnHomepage: false, recruits: true, companyType: type('Hotels / hospitality')._id, phone: '+243990000103', email: 'rh@hotellerie-fleuve.example', address: 'Avenue des Aviateurs 12, Gombe', sortOrder: 92 })
 
    // --- customers with a password (local only)
    const password = await hashPassword(SEED_PASSWORD)
@@ -199,6 +202,24 @@ const seed = async () => {
       minEducation: 'BAC3',
       minExperienceYears: 3,
       closesAt: daysFromNow(21),
+      status: 'OPEN',
+      publishedAt: now,
+      createdBy: office,
+   })
+   // The logo-less company's posting: the "Hotels / hospitality" sector has one open job.
+   await posting({
+      ...snapshot(hotelCo, type('Hotels / hospitality')),
+      showCompanyName: true,
+      category: cat('Cook / hospitality')._id,
+      title: 'Chef de partie (hôtel 4 étoiles)',
+      description: 'Cuisine chaude d’un hôtel du centre de Kinshasa, 120 couverts.',
+      requirements: '3 ans d’expérience en brigade.',
+      city: 'Kinshasa',
+      contractType: 'PERMANENT',
+      positions: 1,
+      minEducation: 'VOCATIONAL',
+      minExperienceYears: 3,
+      closesAt: daysFromNow(25),
       status: 'OPEN',
       publishedAt: now,
       createdBy: office,
@@ -306,7 +327,7 @@ const seed = async () => {
    await CandidateProfile.updateOne({ _id: p('Patrick')._id }, { $set: { employmentStatus: 'EMPLOYED' } })
 
    console.log(
-      `seeded: ${types.length} company types, ${cats.length} categories, 2 recruiting partners, ${profiles.length} candidates, 4 postings, 7 applications, 2 recruiters`
+      `seeded: ${types.length} company types, ${cats.length} categories, 3 recruiting partners (one without a logo), ${profiles.length} candidates, 5 postings, 7 applications, 2 recruiters`
    )
    console.log(`logins (password ${SEED_PASSWORD}): recruiter +243810000001, pending recruiter +243810000002, candidate +243810000003, new candidate +243810000020`)
    await mongoose.disconnect()

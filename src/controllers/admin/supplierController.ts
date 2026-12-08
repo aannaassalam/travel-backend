@@ -5,6 +5,7 @@ import { AUDIT_ACTIONS } from '../../constants/admin.constants'
 import { VERTICALS } from '../../constants/domain.constants'
 import { Hotel } from '../../model/hotelModel'
 import { Listing } from '../../model/listingModel'
+import { geoPoint, parseGeo } from '../../model/shared.schema'
 import { ISupplier, Supplier } from '../../model/supplierModel'
 import { createDoc, deleteDoc, updateDoc } from '../../services/adminCrud.service'
 import { recordAudit } from '../../services/auditLog.service'
@@ -22,7 +23,8 @@ import { sendResponse } from '../../utils/response'
  */
 
 const ENTITY = 'Supplier'
-const EDITABLE = ['name', 'phone', 'email', 'contactName', 'address', 'notes', 'isActive'] as const
+// `city` + `geo` (2026-12-04, optional): with both, an active supplier is a transfer pick-up place (AGENCY).
+const EDITABLE = ['name', 'phone', 'email', 'contactName', 'address', 'notes', 'isActive', 'city', 'geo'] as const
 const EMAIL_RX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
 export const supplierFields: FieldMap<ISupplier> = {
@@ -34,6 +36,8 @@ export const supplierFields: FieldMap<ISupplier> = {
    address: (s) => s.address,
    notes: (s) => s.notes,
    isActive: (s) => s.isActive,
+   city: (s) => s.city ?? '',
+   geo: (s) => geoPoint(s.geo) ?? null,
    // No storage key: a file is opened through GET …/documents/:documentId/link.
    documents: (s) =>
       (s.documents ?? []).map((d) => ({
@@ -62,7 +66,7 @@ const checkBody = async (body: any, except?: string) => {
       if (taken) throw new AppError(`A supplier called ${name} already exists`, 409, 'SUPPLIER_EXISTS')
       body.name = name
    }
-   for (const key of ['phone', 'email', 'contactName', 'address', 'notes'] as const) {
+   for (const key of ['phone', 'email', 'contactName', 'address', 'notes', 'city'] as const) {
       if (body[key] !== undefined && body[key] !== null && typeof body[key] !== 'string') {
          throw new AppError(`${key} must be text`, 400)
       }
@@ -70,6 +74,13 @@ const checkBody = async (body: any, except?: string) => {
    const email = String(body.email ?? '').trim()
    if (email && !EMAIL_RX.test(email)) throw new AppError('That email address is not valid', 400)
    if (body.isActive !== undefined) body.isActive = Boolean(body.isActive)
+   if (typeof body.city === 'string') {
+      body.city = body.city.replace(/\0/g, '').trim()
+      if (body.city.length > 80) throw new AppError('Town: 80 characters at most', 400)
+   }
+   if (body.city === null) body.city = ''
+   // { lat, lng } as hotels take it; null clears it.
+   if (body.geo !== undefined) body.geo = parseGeo(body.geo)
 }
 
 /** How many hotels and listings name each supplier — archived ones too: they still do. */

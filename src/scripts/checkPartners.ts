@@ -48,8 +48,10 @@ check('a logo is a file the partners upload stored, nowhere else', () => {
    ]) {
       assert.deepStrictEqual(run({ logo: ok }), { logo: ok }, ok)
    }
+   // Blank (2026-12-04): allowed here; the model refuses it for a partner shown on the homepage (check:jobs).
+   assert.deepStrictEqual(run({ logo: '' }), { logo: '' })
+   assert.deepStrictEqual(run({ logo: null }), { logo: '' })
    for (const bad of [
-      '',
       `https://elsewhere.example.com/partners/${UUID}.png`,
       `https://bucket.example.com/site/${UUID}.png`,
       `https://bucket.example.com/partners/logo.png`,

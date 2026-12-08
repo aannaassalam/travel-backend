@@ -37,6 +37,7 @@ import { mountVehicleSaleRoutes } from './vehicleSaleRoutes'
 import { mountVisaRoutes } from './visaRoutes'
 import { mountDutyFreeRoutes } from './dutyFreeRoutes'
 import { mountJobRoutes } from './jobRoutes'
+import { mountEquipmentRoutes } from './equipmentRoutes'
 
 /**
  * §2.1: /admin/v1 is a distinct API surface from /api/v1. It shares services
@@ -376,6 +377,9 @@ mountDutyFreeRoutes(router)
 
 // --- Recruitment: lists, recruiters, postings, candidates, reports (jobs:*) ---
 mountJobRoutes(router)
+
+// --- Equipment: catalogue (inventory:*), problems, report, contracts, invoices (orders:*), templates (settings:*) ---
+mountEquipmentRoutes(router)
 
 // Must stay above any future /audit-logs/:id.
 router.get('/audit-logs/summary', requirePermission('audit:read'), auditLogSummary)

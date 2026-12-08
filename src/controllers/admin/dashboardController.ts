@@ -17,6 +17,7 @@ import { Restaurant } from '../../model/restaurantModel'
 import { DutyFreeShop } from '../../model/dutyFreeModel'
 import { getSettings } from '../../model/settingsModel'
 import { VisaApplication } from '../../model/visaModel'
+import { EquipmentIssue } from '../../model/equipmentIssueModel'
 import { JobPosting, Recruiter } from '../../model/jobModel'
 import { visaToReviewFilter } from '../../services/visa.service'
 import { pendingCompletionFilter, pendingDocumentFilter } from '../../services/orders/orderStage'
@@ -260,6 +261,8 @@ export const getDashboard = catchAsync(
             // Recruitment: postings recruiters sent, and recruiter requests, waiting for the office.
             jobsToApprove: await JobPosting.countDocuments({ status: 'PENDING_APPROVAL' }),
             recruitersToApprove: await Recruiter.countDocuments({ status: 'PENDING' }),
+            // Equipment: problems customers reported that are not settled yet (open or in progress).
+            equipmentIssuesOpen: await EquipmentIssue.countDocuments({ status: { $in: ['OPEN', 'IN_PROGRESS'] } }),
          },
          inventory: {
             published: countStatus(LISTING_STATUS.PUBLISHED),

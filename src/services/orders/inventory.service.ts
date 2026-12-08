@@ -3,6 +3,7 @@ import { VERTICALS } from '../../constants/domain.constants'
 import { Listing } from '../../model/listingModel'
 import { RatePlan } from '../../model/hotelModel'
 import { Order } from '../../model/orderModel'
+import { commitEquipmentOf } from '../equipment.service'
 
 /**
  * §4.5 inventory holds.
@@ -160,7 +161,10 @@ export const commitOrderStock = async (order: {
    _id: Types.ObjectId
    heldRatePlanIds?: Types.ObjectId[]
    items: { vertical?: string; roomTypeId?: unknown; listingId?: Types.ObjectId; quantity: number }[]
+   equipment?: unknown
 }) => {
+   // Equipment keeps its own once-only mark (`equipment.stock`): a rental's units go out.
+   await commitEquipmentOf(order as any)
    const first = await Order.updateOne(
       { _id: order._id, stockCommittedAt: null },
       { $set: { stockCommittedAt: new Date() } }

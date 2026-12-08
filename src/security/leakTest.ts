@@ -38,6 +38,13 @@ import * as settingsModel from '../model/settingsModel'
 import { presentOrder } from '../dto/public/order.dto'
 import { presentDutyFreeCategories, presentDutyFreePoints, presentDutyFreeProducts } from '../dto/public/dutyFree.dto'
 import { MAP_KINDS, presentMapItems } from '../dto/public/map.dto'
+import {
+   presentEquipmentCards,
+   presentEquipmentDetail,
+   presentPublicContract,
+   presentPublicInvoice,
+   presentPublicIssue,
+} from '../dto/public/equipment.dto'
 import { presentOwnReview, presentReviews } from '../dto/public/review.dto'
 import { presentPublicApplication } from '../dto/public/visa.dto'
 import { presentMyApplication, presentPublicPosting, presentRecruiterCandidate } from '../dto/public/jobs.dto'
@@ -812,6 +819,82 @@ check('Duty Free products, categories and points never carry a cost, the shop’
    assert.strictEqual(point.needsAddress, true)
 })
 
+check('Equipment (2026-12-04): never the owner, the collection address or pin, a cost, a counter or a raw promotion', () => {
+   const owner = { _id: 'o1', name: 'Secret Supplier Ltd', phone: 'LEAKED-PHONE' }
+   const item = poisoned({
+      name: { fr: 'Groupe électrogène 20 kVA' },
+      slug: 'groupe-20',
+      mode: 'RENTAL',
+      category: { _id: 'c1', name: { fr: 'Groupes électrogènes' } },
+      city: 'Kinshasa',
+      pickupAddress: 'LEAKED-ADDRESS',
+      geo: { lat: -4.31, lng: 15.29 },
+      owner,
+      daySellPrice: { CDF: 150_000 },
+      dayCostPrice: { CDF: 90_123 },
+      dayPromoCompareAtPrice: { CDF: 180_000 },
+      promoEndsAt: new Date('2099-01-01T00:00:00Z'),
+      deposit: { CDF: 500_000 },
+      processingFee: { CDF: 5_000 },
+      totalUnits: 10,
+      bookedUnits: 2,
+      rentedUnits: 3,
+      maintenanceUnits: 1,
+      soldUnits: 0,
+      specs: [{ label: 'Puissance', value: '20 kVA' }],
+   })
+   const PRIVATE = ['owner', 'pickupAddress', 'geo', 'dayCostPrice', 'dayPromoCompareAtPrice', 'bookedUnits', 'rentedUnits', 'maintenanceUnits', 'totalUnits', 'createdBy', 'status']
+   for (const [label, out] of [['card', presentEquipmentCards([item])[0]], ['page', presentEquipmentDetail(item)]] as [string, any][]) {
+      assertNoFields(`equipment ${label}`, out, [...NEVER_ANYWHERE, ...NEVER_PUBLIC, ...RAW_PROMOTION, ...PRIVATE])
+      const json = JSON.stringify(out)
+      assert.ok(!/LEAKED|90123|-4\.31/.test(json), `equipment ${label} leaked — ${json}`)
+      assert.strictEqual(out.available, 4, 'available = total − booked − rented − maintenance − sold')
+      assert.strictEqual(out.rates[0].unit, 'DAY')
+      assert.strictEqual(out.rates[0].promotion.discountPercent, 17, 'lost the rate promotion')
+   }
+
+   // The customer's equipment order: the town until PAID, then the address and the pin.
+   const order = (paymentStatus: string) =>
+      presentOrder(
+         poisoned({
+            reference: 'FA-EQUIP-00001',
+            paymentStatus,
+            total: 450_000,
+            chargedCurrency: 'CDF',
+            chargedTotal: 450_000,
+            items: [poisoned({ vertical: 'EQUIPMENT', listingLabel: 'Groupe', quantity: 3, rentalHours: 26, startDate: new Date('2030-01-07T08:00:00Z'), endDate: new Date('2030-01-08T10:00:00Z'), unitSellPrice: 150_000, unitCostPrice: 90_123, lineTotal: 450_000, lineCost: 270_369 })],
+            pickup: { city: 'Kinshasa', address: '12, avenue du Port', geo: { lat: -4.3, lng: 15.3 } },
+            equipment: { mode: 'RENTAL', stock: 'BOOKED', rates: [{ hours: 24, sell: 150_000 }], deposit: 1_500_000 },
+         })
+      ) as any
+   const unpaid = order('UNPAID')
+   assert.deepStrictEqual(unpaid.pickup, { city: 'Kinshasa' }, 'the collection address before payment')
+   assert.ok(!JSON.stringify(unpaid).includes('avenue du Port'), 'the address leaked before payment')
+   assert.ok(!/90123|270369/.test(JSON.stringify(unpaid)), 'an equipment cost reached the public order')
+   assert.strictEqual(unpaid.equipment.stock, undefined, 'the stock state is office-side')
+   assert.strictEqual(unpaid.items[0].pickupTime, '08:00', 'an equipment line lost its pick-up time')
+   const paid = order('PAID')
+   assert.strictEqual(paid.pickup.address, '12, avenue du Port')
+   assert.deepStrictEqual(paid.pickup.geo, { lat: -4.3, lng: 15.3 })
+
+   const contract = presentPublicContract({
+      number: 'CTR-2612-0001',
+      body: 'text',
+      status: 'SIGNED',
+      client: { name: 'Aline', signature: 'M 1 1 L 2 2', signedAt: new Date(), ip: 'LEAKED-IP', userAgent: 'LEAKED-UA', via: 'CUSTOMER' },
+      agency: { name: 'Office', signature: 'M 1 1 L 3 3', signedAt: new Date(), adminEmail: 'LEAKED@office' },
+   })
+   assert.ok(!JSON.stringify(contract).includes('LEAKED'), `the public contract carries office data — ${JSON.stringify(contract)}`)
+   const invoice = presentPublicInvoice({ number: 'FAC-2026-00001', lines: [], total: 1, currency: 'CDF', issuedBy: 'LEAKED@office', voidedBy: 'LEAKED@office' })
+   assert.ok(!JSON.stringify(invoice).includes('LEAKED'), 'the public invoice names who issued it')
+   const issue = presentPublicIssue(
+      { _id: 'i1', description: 'Panne', photos: [{ fileName: 'a.jpg', storageKey: 'LEAKED-KEY', mimeType: 'image/jpeg', size: 9 }], status: 'RESOLVED', resolution: { kind: 'REPLACED', note: 'ok', by: 'LEAKED@office' }, timeline: [{ event: 'REPORTED', actor: 'LEAKED@office' }] },
+      ['https://signed.example/a']
+   )
+   assert.ok(!JSON.stringify(issue).includes('LEAKED'), `a public issue carries a storage key or an office address — ${JSON.stringify(issue)}`)
+   assert.strictEqual(issue.photos[0].url, 'https://signed.example/a')
+})
+
 check('presentMapItems: a name, a pin and a photo, never a price, cost, supplier or contact', () => {
    const place = (extra: Record<string, any>) =>
       poisoned({
@@ -838,7 +921,11 @@ check('presentMapItems: a name, a pin and a photo, never a price, cost, supplier
       assertNoFields('presentMapItems', item, [...NEVER_ANYWHERE, ...NEVER_PUBLIC, ...RAW_PROMOTION, 'sellPrice', 'phone', 'status', 'createdBy', 'vin', 'geo'])
       assert.ok(!/99000|120000|LEAKED/.test(JSON.stringify(item)), `presentMapItems leaked — ${JSON.stringify(item)}`)
    }
-   assert.ok(!(MAP_KINDS as readonly string[]).includes('PARKING'), 'the town map pins vehicle-sale parkings')
+   // A parking (2026-12-04): pinned, but never its name, photo, address, slug or phone.
+   const [parking]: any = presentMapItems([{ kind: 'PARKING', doc: place({ name: { fr: 'Parking Secret' }, slug: 'parking-secret' }), vehicleCount: 2, link: '/vehicles?city=Kinshasa' }])
+   assert.ok((MAP_KINDS as readonly string[]).includes('PARKING'))
+   assert.deepStrictEqual(Object.keys(parking).sort(), ['id', 'kind', 'lat', 'link', 'lng', 'name', 'vehicleCount'], JSON.stringify(parking))
+   assert.ok(!/Secret|secret|Gombe|img|LEAKED/.test(JSON.stringify(parking)), `a parking pin gave it away — ${JSON.stringify(parking)}`)
 })
 
 console.log('\nSurface separation (§14.3 rule 2)')

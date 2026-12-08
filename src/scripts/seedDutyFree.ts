@@ -1,7 +1,10 @@
 /**
- * Duty Free for development: 4 categories, 3 shops in Kinshasa (La Cave du
- * Fleuve in two categories), 10 products and the 6 default delivery points
- * (Our office, Airport, Bus terminal, Hotel, Restaurant, Other).
+ * Duty Free for development: 4 categories, 3 shops in Kinshasa, 11 products
+ * and the 6 default delivery points (Our office, Airport, Bus terminal, Hotel,
+ * Restaurant, Other). Each product names its category (2026-12-04) — the
+ * Parfumerie also sells a chocolate box, under Chocolats — except Douceurs de
+ * Gombe's three, left as products from before are: no category of their own,
+ * listed under their shop's (the shops keep their legacy categories for that).
  *
  *   npm run seed:dutyfree
  *
@@ -36,16 +39,18 @@ const SHOPS = [
    { slug: 'douceurs-de-gombe', fr: 'Douceurs de Gombe', en: 'Gombe Sweets', categories: ['chocolats'], address: '8, avenue de la Paix, Gombe', phone: '+243810002203', fee: 0 },
 ]
 
-type Product = { shop: number; fr: string; en: string; descFr: string; descEn: string; sell: number; cost: number; was?: number; out?: boolean }
+/** `cat`: its category's slug; none = a product from before 2026-12-04 (its shop's categories). */
+type Product = { shop: number; cat?: string; fr: string; en: string; descFr: string; descEn: string; sell: number; cost: number; was?: number; out?: boolean }
 
 const PRODUCTS: Product[] = [
-   { shop: 0, fr: 'Eau de parfum 100 ml', en: 'Eau de parfum 100 ml', descFr: 'Notes boisées et ambrées, flacon vaporisateur.', descEn: 'Woody and amber notes, spray bottle.', sell: 285_000, cost: 210_000, was: 320_000 },
-   { shop: 0, fr: 'Eau de toilette 50 ml', en: 'Eau de toilette 50 ml', descFr: 'Fraîche et florale, pour tous les jours.', descEn: 'Fresh and floral, for every day.', sell: 142_500, cost: 99_000 },
-   { shop: 0, fr: 'Coffret soin visage', en: 'Face care gift set', descFr: 'Crème de jour, sérum et lotion.', descEn: 'Day cream, serum and toner.', sell: 199_500, cost: 140_000 },
-   { shop: 1, fr: 'Whisky single malt 70 cl', en: 'Single malt whisky 70 cl', descFr: 'Vieilli 12 ans en fût de chêne.', descEn: 'Aged 12 years in oak casks.', sell: 171_000, cost: 120_000 },
-   { shop: 1, fr: 'Champagne brut 75 cl', en: 'Brut champagne 75 cl', descFr: 'Fines bulles, à servir frais.', descEn: 'Fine bubbles, serve chilled.', sell: 228_000, cost: 165_000, was: 256_500 },
-   { shop: 1, fr: 'Vin rouge de Bordeaux', en: 'Bordeaux red wine', descFr: 'Une bouteille de 75 cl.', descEn: 'One 75 cl bottle.', sell: 85_500, cost: 57_000 },
-   { shop: 1, fr: 'Gin artisanal 50 cl', en: 'Craft gin 50 cl', descFr: 'Notes d’agrumes et de poivre.', descEn: 'Citrus and pepper notes.', sell: 114_000, cost: 80_000, out: true },
+   { shop: 0, cat: 'parfums', fr: 'Eau de parfum 100 ml', en: 'Eau de parfum 100 ml', descFr: 'Notes boisées et ambrées, flacon vaporisateur.', descEn: 'Woody and amber notes, spray bottle.', sell: 285_000, cost: 210_000, was: 320_000 },
+   { shop: 0, cat: 'parfums', fr: 'Eau de toilette 50 ml', en: 'Eau de toilette 50 ml', descFr: 'Fraîche et florale, pour tous les jours.', descEn: 'Fresh and floral, for every day.', sell: 142_500, cost: 99_000 },
+   { shop: 0, cat: 'parfums', fr: 'Coffret soin visage', en: 'Face care gift set', descFr: 'Crème de jour, sérum et lotion.', descEn: 'Day cream, serum and toner.', sell: 199_500, cost: 140_000 },
+   { shop: 1, cat: 'alcools', fr: 'Whisky single malt 70 cl', en: 'Single malt whisky 70 cl', descFr: 'Vieilli 12 ans en fût de chêne.', descEn: 'Aged 12 years in oak casks.', sell: 171_000, cost: 120_000 },
+   { shop: 1, cat: 'alcools', fr: 'Champagne brut 75 cl', en: 'Brut champagne 75 cl', descFr: 'Fines bulles, à servir frais.', descEn: 'Fine bubbles, serve chilled.', sell: 228_000, cost: 165_000, was: 256_500 },
+   { shop: 1, cat: 'alcools', fr: 'Vin rouge de Bordeaux', en: 'Bordeaux red wine', descFr: 'Une bouteille de 75 cl.', descEn: 'One 75 cl bottle.', sell: 85_500, cost: 57_000 },
+   { shop: 1, cat: 'alcools', fr: 'Gin artisanal 50 cl', en: 'Craft gin 50 cl', descFr: 'Notes d’agrumes et de poivre.', descEn: 'Citrus and pepper notes.', sell: 114_000, cost: 80_000, out: true },
+   { shop: 0, cat: 'chocolats', fr: 'Coffret de truffes', en: 'Truffle gift box', descFr: '16 truffes au cacao pur.', descEn: '16 pure cocoa truffles.', sell: 71_250, cost: 47_000 },
    { shop: 2, fr: 'Boîte de chocolats assortis', en: 'Assorted chocolates box', descFr: '24 pralinés et ganaches.', descEn: '24 pralines and ganaches.', sell: 57_000, cost: 38_000 },
    { shop: 2, fr: 'Tablette chocolat noir 70 %', en: 'Dark chocolate bar 70%', descFr: 'Cacao de l’Ituri, 100 g.', descEn: 'Ituri cocoa, 100 g.', sell: 14_300, cost: 8_500 },
    { shop: 2, fr: 'Coffret de bonbons', en: 'Sweets gift box', descFr: 'Fruits confits et nougats.', descEn: 'Candied fruit and nougat.', sell: 28_500, cost: 17_000 },
@@ -104,6 +109,7 @@ const run = async () => {
    await DutyFreeProduct.insertMany(
       PRODUCTS.map((p, i) => ({
          shop: shops[p.shop]._id,
+         ...(p.cat ? { category: categoryId.get(p.cat) } : {}),
          name: { fr: p.fr, en: p.en },
          description: { fr: p.descFr, en: p.descEn },
          sellPrice: { CDF: p.sell },

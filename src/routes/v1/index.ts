@@ -6,6 +6,7 @@ import transferRouter from './transferRouter';
 import visaRouter from './visaRouter';
 import dutyFreeRouter from './dutyFreeRouter';
 import jobsRouter from './jobsRouter';
+import equipmentRouter from './equipmentRouter';
 
 const router = express.Router();
 
@@ -25,5 +26,7 @@ router.use('/', visaRouter);
 router.use('/', dutyFreeRouter);
 // Recruitment: /api/v1/jobs/*, /me/candidate-profile, /me/job-applications, /me/recruiter/*.
 router.use('/', jobsRouter);
+// Equipment: /api/v1/equipment/*, and /me/orders/:reference/{contract,invoices,issues}.
+router.use('/', equipmentRouter);
 
 export default router;

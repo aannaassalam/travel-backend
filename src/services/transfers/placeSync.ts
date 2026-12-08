@@ -1,14 +1,17 @@
 import mongoose, { Types } from 'mongoose'
-import { LISTING_STATUS } from '../../constants/domain.constants'
+import { LISTING_STATUS, VERTICALS } from '../../constants/domain.constants'
 import { Hotel } from '../../model/hotelModel'
+import { Listing } from '../../model/listingModel'
 import { Restaurant } from '../../model/restaurantModel'
+import { Supplier } from '../../model/supplierModel'
 import { PlaceKind, PlaceSource, TransferPlace } from '../../model/transferPlaceModel'
 import { Parking } from '../../model/vehicleSaleModel'
 
 /**
  * The Places table holds, besides the office's own points, one place per
- * PUBLISHED hotel, restaurant and vehicle-sale parking that has a city and a
- * map position (2026-11-09, the owner's request). This brings it in line:
+ * PUBLISHED hotel, restaurant, vehicle-sale parking and (2026-12-04) property
+ * listing, and per ACTIVE supplier, that has a city and a map position
+ * (2026-11-09, the owner's request). This brings it in line:
  *   - a new or newly published record gets its place (switched on);
  *   - a renamed or moved one carries its new name and position across;
  *   - one unpublished, archived or deleted loses its place.
@@ -18,19 +21,35 @@ import { Parking } from '../../model/vehicleSaleModel'
  * it per-record if the catalogue ever reaches thousands.
  */
 
-const KIND_OF: Record<PlaceSource, PlaceKind> = { HOTEL: 'HOTEL', RESTAURANT: 'RESTAURANT', PARKING: 'PARKING' }
+const KIND_OF: Record<PlaceSource, PlaceKind> = {
+   HOTEL: 'HOTEL',
+   RESTAURANT: 'RESTAURANT',
+   PARKING: 'PARKING',
+   PROPERTY: 'PROPERTY',
+   SUPPLIER: 'AGENCY',
+}
 
-const placed = { status: LISTING_STATUS.PUBLISHED, city: { $nin: [null, ''] }, 'geo.lat': { $type: 'number' }, 'geo.lng': { $type: 'number' } }
+const where = { city: { $nin: [null, ''] }, 'geo.lat': { $type: 'number' }, 'geo.lng': { $type: 'number' } }
+const placed = { status: LISTING_STATUS.PUBLISHED, ...where }
 
 export const syncTransferPlaces = async () => {
-   const [hotels, restaurants, parkings] = await Promise.all(
-      [Hotel, Restaurant, Parking].map((model: any) => model.find(placed).select('name city geo').lean())
-   )
-   const wanted = ([['HOTEL', hotels], ['RESTAURANT', restaurants], ['PARKING', parkings]] as [PlaceSource, any[]][]).flatMap(
-      ([source, rows]) =>
-         rows
-            .filter((r) => r.name?.fr)
-            .map((r) => ({ source, id: r._id as Types.ObjectId, name: r.name, city: r.city, lat: r.geo.lat, lng: r.geo.lng }))
+   const [hotels, restaurants, parkings, properties, suppliers] = await Promise.all([
+      ...[Hotel, Restaurant, Parking].map((model: any) => model.find(placed).select('name city geo').lean()),
+      Listing.find({ ...placed, vertical: VERTICALS.PROPERTY }).select('title city geo').lean(),
+      Supplier.find({ ...where, isActive: true }).select('name city geo').lean(),
+   ] as Promise<any[]>[])
+   const sources: [PlaceSource, any[]][] = [
+      ['HOTEL', hotels],
+      ['RESTAURANT', restaurants],
+      ['PARKING', parkings],
+      // A property is named by its title; a supplier's name is one plain text (French).
+      ['PROPERTY', properties.map((r) => ({ ...r, name: r.title }))],
+      ['SUPPLIER', suppliers.map((r) => ({ ...r, name: r.name?.trim() ? { fr: r.name.trim() } : {} }))],
+   ]
+   const wanted = sources.flatMap(([source, rows]) =>
+      rows
+         .filter((r) => r.name?.fr)
+         .map((r) => ({ source, id: r._id as Types.ObjectId, name: r.name, city: r.city, lat: r.geo.lat, lng: r.geo.lng }))
    )
 
    if (wanted.length) {
@@ -57,7 +76,7 @@ export const syncTransferPlaces = async () => {
 }
 
 let timer: NodeJS.Timeout | undefined
-/** A few seconds after a hotel, restaurant or parking changes: one sync for a burst of saves. */
+/** A few seconds after a hotel, restaurant, parking, property or supplier changes: one sync for a burst of saves. */
 export const scheduleTransferPlaceSync = () => {
    if (timer) clearTimeout(timer)
    timer = setTimeout(() => {

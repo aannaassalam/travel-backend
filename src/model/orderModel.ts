@@ -145,6 +145,37 @@ const pickupSchema = new Schema(
    { _id: false }
 )
 
+/** Equipment bought with installation (2026-12-04): where and when the customer wants it installed. */
+const installationSchema = new Schema(
+   {
+      address: { type: String, required: true, trim: true },
+      city: String,
+      /** The day asked for, 00:00 UTC. */
+      preferredDate: Date,
+      notes: String,
+   },
+   { _id: false }
+)
+
+/**
+ * Equipment orders (2026-12-04), office side: RENTAL or SALE, where the order's
+ * units stand (BOOKED → RENTED → RETURNED, or BOOKED → SOLD, or RELEASED when
+ * cancelled; each move is one conditional update, see equipment.service), and
+ * what was agreed when it was booked — the rates the invoices are priced with
+ * and the deposit the contract states (francs, all units).
+ */
+const orderEquipmentSchema = new Schema(
+   {
+      mode: { type: String, enum: ['RENTAL', 'SALE'] },
+      stock: { type: String, enum: ['BOOKED', 'RENTED', 'RETURNED', 'SOLD', 'RELEASED'] },
+      rates: { type: [{ _id: false, hours: Number, sell: Number }], default: undefined },
+      deposit: Number,
+      returnedAt: Date,
+      installedAt: Date,
+   },
+   { _id: false }
+)
+
 /**
  * §6.2 / §9.3: the consent record is what defends a chargeback. It stores the
  * exact text shown, not a pointer that could later be edited — §10 keeps policy
@@ -262,8 +293,12 @@ export interface IOrder extends Document {
     */
    processingFee?: number
    processingFeeCharged?: number
-   /** Vehicle-for-sale orders only; see pickupSchema. */
+   /** Vehicle-for-sale orders, and equipment rentals (collection place); see pickupSchema. */
    pickup?: any
+   /** Equipment sales; see installationSchema. */
+   installation?: any
+   /** Equipment orders; see orderEquipmentSchema. */
+   equipment?: any
    /** An international bus or flight: when the customer confirmed every traveller holds a visa (or needs none). */
    visaConfirmedAt?: Date
    consent?: any
@@ -395,6 +430,8 @@ const orderSchema = new Schema<IOrder>(
       processingFee: { type: Number, min: 0 },
       processingFeeCharged: { type: Number, min: 0 },
       pickup: pickupSchema,
+      installation: installationSchema,
+      equipment: orderEquipmentSchema,
       visaConfirmedAt: Date,
       consent: consentSchema,
       documents: {

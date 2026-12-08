@@ -32,9 +32,10 @@ import {
    Recruiter,
    STAGE,
 } from '../../model/jobModel'
-import { Partner } from '../../model/partnerModel'
+import { IPartner, Partner } from '../../model/partnerModel'
 import { parseLocalized, toLocalized } from '../../model/shared.schema'
 import { createDoc, deleteDoc, paginate, updateDoc } from '../../services/adminCrud.service'
+import { checkCompanyType, checkPartner, EDITABLE as PARTNER_EDITABLE, partnerFields } from './partnerController'
 import { recordAudit } from '../../services/auditLog.service'
 import { notifyCandidatesToEvaluate, notifyJobCustomer } from '../../services/jobNotify.service'
 import {
@@ -51,6 +52,7 @@ import {
    parseEvaluation,
    parsePostingInput,
    parseProfileInput,
+   parsePhone,
    phoneRxs,
    postingCounts,
    removeProfileDocument,
@@ -62,6 +64,8 @@ import { removeCandidateProfile } from '../../services/jobAccount.service'
 import { cleanText, parseDay, signedVisaLink, VISA_LINK_SECONDS } from '../../services/visa.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
+import { pick } from '../../utils/pick'
+import { present } from '../../utils/present'
 import { sendResponse } from '../../utils/response'
 
 /**
@@ -220,6 +224,53 @@ export const revokeRecruiter = catchAsync(async (req: Request, res: Response, ne
    await audit(req, 'Recruiter', r, before, reason)
    void notifyJobCustomer(NOTIFICATION_EVENTS.RECRUITER_STATUS, r.customer, { status: 'REVOKED' })
    return sendResponse(res, 200, 'Recruiter revoked', { recruiter: await recruiterOut(r) })
+})
+
+const EMAIL_RX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+
+/**
+ * POST /jobs/recruiters — `{ phone, firstName, lastName?, email?, companyId, position }`:
+ * the office adds a recruiter, APPROVED at once. The customer is found by the
+ * phone (normalised as at sign-in) or filed as a contact without an account,
+ * as checkout files one — a later sign-up with that phone upgrades that very
+ * record (verifyOtp), so the recruiter is theirs. An existing recruiter record
+ * of the customer moves to this company and position, approved.
+ */
+export const addRecruiter = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+   const b = req.body ?? {}
+   const phone = parsePhone(b.phone)
+   const firstName = cleanText(b.firstName, 81)
+   const lastName = cleanText(b.lastName, 81)
+   const email = cleanText(b.email, 201).toLowerCase()
+   const position = cleanText(b.position, 121)
+   if (!firstName) return next(new AppError('The first name is required', 400, 'FIELD_REQUIRED'))
+   if (!position) return next(new AppError('The position is required', 400, 'FIELD_REQUIRED'))
+   if (firstName.length > 80 || lastName.length > 80 || position.length > 120 || email.length > 200) {
+      return next(new AppError('A field is too long', 400, 'FIELD_TOO_LONG'))
+   }
+   if (email && !EMAIL_RX.test(email)) return next(new AppError('That e-mail address is not valid', 400, 'INVALID_EMAIL'))
+   const company = await recruitingCompany(anId(b.companyId))
+
+   // Identity only on insert: an existing customer's name and e-mail are theirs (as checkout).
+   const customer = await Customer.findOneAndUpdate(
+      { phone },
+      { $setOnInsert: { phone, firstName, lastName, hasAccount: false, ...(email ? { email } : {}) } },
+      { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
+   )
+   let r = await Recruiter.findOne({ customer: customer._id })
+   const before = r?.toObject()
+   if (!r) r = new Recruiter({ customer: customer._id })
+   Object.assign(r, {
+      company: company._id,
+      position,
+      status: 'APPROVED',
+      decision: { at: new Date(), by: actor(req), reason: 'Added by the office' },
+   })
+   await r.save()
+   await audit(req, 'Recruiter', r, before, 'Added by the office', before ? AUDIT_ACTIONS.UPDATE : AUDIT_ACTIONS.CREATE)
+   // A push when they have the app; recruitment never texts.
+   void notifyJobCustomer(NOTIFICATION_EVENTS.RECRUITER_STATUS, customer._id, { status: 'APPROVED' })
+   return sendResponse(res, before ? 200 : 201, 'Recruiter added', { recruiter: await recruiterOut(r) })
 })
 
 // ================================================================ postings
@@ -494,7 +545,17 @@ export const noteApplication = catchAsync(async (req: Request, res: Response, ne
 
 // ============================================================== candidates
 
-/** GET /jobs/candidates — the search. Inactive profiles only with `active=false` (or `active=all`). */
+/** `stage=` on the candidate search: the statistics' tiles, counted the same way (getJobStats). */
+export const CANDIDATE_STAGE_FILTERS: Record<string, readonly string[]> = {
+   evaluation: IN_EVALUATION_STAGES,
+   negotiation: IN_NEGOTIATION_STAGES,
+   hired: [STAGE.HIRED],
+}
+
+/**
+ * GET /jobs/candidates — the search. Inactive profiles only with `active=false` (or `active=all`).
+ * `stage=evaluation|negotiation|hired`, `blacklisted=true`: the statistics' links.
+ */
 export const listCandidates = catchAsync(async (req: Request, res: Response) => {
    const q = req.query
    const filter: Record<string, any> = {}
@@ -525,6 +586,10 @@ export const listCandidates = catchAsync(async (req: Request, res: Response) => 
    if (q.availability === 'PERMANENT') filter['availability.permanent'] = true
    if (q.availability === 'TEMPORARY') filter['availability.temporary'] = true
    if ((EMPLOYMENT_STATUSES as readonly string[]).includes(String(q.employment))) filter.employmentStatus = q.employment
+   // The statistics' links (2026-12-04): who has an application at that stage; who is on a blacklist.
+   const stages = CANDIDATE_STAGE_FILTERS[String(q.stage)]
+   if (stages) filter._id = { $in: await JobApplication.distinct('candidate', { stage: { $in: stages } }) }
+   if (q.blacklisted === 'true') filter['blacklist.0'] = { $exists: true }
 
    const { items, ...paging } = await paginate<any>(CandidateProfile, filter, req, { sort: { _id: -1 }, populate: 'categories' })
 
@@ -688,18 +753,53 @@ export const removeBlacklist = catchAsync(async (req: Request, res: Response, ne
 })
 
 /**
- * GET /jobs/companies — every partner by name, for the recruitment pages'
- * company pickers. The Partners page needs content:read; a recruitment-only
- * admin still has to pick a company.
+ * GET /jobs/companies — every partner by name, whole rows: the Recrutement →
+ * Entreprises page and the company pickers (2026-12-04). The Partners page
+ * needs content:read; a recruitment-only admin still manages its companies.
+ * `postings`: every posting of the company, whatever its status.
  */
 export const listCompanies = catchAsync(async (_req: Request, res: Response) => {
-   const rows = await Partner.find({}, { name: 1, recruits: 1, isActive: 1 })
-      .collation({ locale: 'fr', strength: 1 })
-      .sort({ name: 1 })
-      .limit(500)
-      .lean()
-   const items = rows.map((p: any) => ({ id: String(p._id), name: p.name, recruits: Boolean(p.recruits), isActive: p.isActive !== false }))
-   return sendResponse(res, 200, 'OK', { items })
+   const [rows, counts] = await Promise.all([
+      Partner.find().collation({ locale: 'fr', strength: 1 }).sort({ name: 1 }).limit(500).populate('companyType', 'name'),
+      JobPosting.aggregate([{ $group: { _id: '$company', n: { $sum: 1 } } }]),
+   ])
+   const postings = new Map(counts.map((r: any) => [String(r._id), r.n as number]))
+   return sendResponse(res, 200, 'OK', { items: rows.map((p) => companyOut(p, postings.get(String(p._id)) ?? 0)) })
+})
+
+/** A company row: the partner's fields (companyType an id), its type's name, its postings. */
+const companyOut = (p: IPartner, postings: number) => ({
+   ...present(p, partnerFields),
+   companyTypeName: toLocalized((p.companyType as any)?.name),
+   postings,
+})
+
+/**
+ * POST /jobs/companies — a Partner made from the recruitment pages: it
+ * recruits through Flexi and stays off the homepage unless asked (a logo is
+ * then required, by the model). The same checks as the Partners page.
+ */
+export const createCompany = catchAsync(async (req: Request, res: Response) => {
+   const body = pick(req.body ?? {}, PARTNER_EDITABLE)
+   body.name ??= ''
+   body.recruits ??= true
+   body.showOnHomepage ??= false
+   checkPartner(body)
+   await checkCompanyType(body)
+   const partner = await createDoc<IPartner>(req, Partner, body, { entityType: 'Partner' })
+   await partner.populate('companyType', 'name')
+   return sendResponse(res, 201, 'Company added', { company: companyOut(partner, 0) })
+})
+
+/** PUT /jobs/companies/:id — as the Partners page edits it. */
+export const updateCompany = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+   if (!anId(req.params.id)) return next(notFound('Company'))
+   const body = pick(req.body ?? {}, PARTNER_EDITABLE)
+   checkPartner(body)
+   await checkCompanyType(body)
+   const partner = await updateDoc<IPartner>(req, Partner, req.params.id, body, { entityType: 'Partner' })
+   await partner.populate('companyType', 'name')
+   return sendResponse(res, 200, 'Company saved', { company: companyOut(partner, await JobPosting.countDocuments({ company: partner._id })) })
 })
 
 // ===================================================== statistics, reports
