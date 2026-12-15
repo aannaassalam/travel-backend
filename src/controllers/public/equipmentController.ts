@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express'
-import { isValidObjectId } from 'mongoose'
+import { isValidObjectId, Types } from 'mongoose'
 
 import { LISTING_STATUS, LOCALES } from '../../constants/domain.constants'
 import {
@@ -11,17 +11,19 @@ import {
    presentPublicIssue,
 } from '../../dto/public/equipment.dto'
 import { EquipmentIssue } from '../../model/equipmentIssueModel'
-import { Equipment, EquipmentCategory } from '../../model/equipmentModel'
+import { Equipment, EQUIPMENT_RATES, EquipmentCategory, SALE_PROMO } from '../../model/equipmentModel'
+import { notEndedClause, runningClause } from '../../model/listingModel'
 import { Invoice } from '../../model/invoiceModel'
 import { Order } from '../../model/orderModel'
-import { contractOfOrder, signContract } from '../../services/contract.service'
+import { contractOfOrder, signContract, withIssuer } from '../../services/contract.service'
 import { canReportIssue, equipmentLineOf } from '../../services/equipment.service'
 import { emailOffice } from '../../services/notifications/officeMail.service'
 import { cleanText, removeStored, signedVisaLink, sniffAll, storeVisaFiles } from '../../services/visa.service'
+import { nearFirst } from '../../services/similar.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
-import { pageInfo, pageOf } from './catalogueController'
+import { BY_NAME, pageInfo, pageOf } from './catalogueController'
 
 /**
  * Equipment, public (round 13, 2026-12-04): the catalogue (published items
@@ -51,29 +53,83 @@ export const listCategories = catchAsync(async (_req: Request, res: Response) =>
    return sendResponse(res, 200, 'Equipment categories', { items: presentEquipmentCategories(items) })
 })
 
-/** GET /equipment?category=&city=&mode=RENTAL|SALE&q=&page=&limit= */
+/** A running promotion on what the item is offered at: any rate of a rental, the price of a sale. */
+const onPromotion = (now = Date.now()) => [
+   {
+      $or: [
+         { mode: 'RENTAL', $or: EQUIPMENT_RATES.map((r) => runningClause(r)) },
+         { mode: 'SALE', ...runningClause(SALE_PROMO) },
+      ],
+   },
+   notEndedClause(now),
+]
+
+/** The card's "from" price in francs: a sale's price, a rental's cheapest offered rate (the website's `fromPrice`). */
+const FROM_PRICE = {
+   $cond: [
+      { $eq: ['$mode', 'SALE'] },
+      { $ifNull: ['$salePrice.CDF', 0] },
+      {
+         $ifNull: [
+            { $min: { $filter: { input: EQUIPMENT_RATES.map((r) => ({ $ifNull: [`$${r.sell}.CDF`, 0] })), cond: { $gt: ['$$this', 0] } } } },
+            0,
+         ],
+      },
+   ],
+}
+
+const SORTS = ['recommended', 'price_asc', 'price_desc', 'name']
+
+/**
+ * GET /equipment?category=&city=&mode=RENTAL|SALE&q=&promo=true&sort=&page=&limit=
+ * `sort`: recommended (newest first, the default), price_asc / price_desc (the
+ * card's "from" price), name (A→Z, French). `_id` settles ties, so an item
+ * never shows on two pages.
+ */
 export const listEquipment = catchAsync(async (req: Request, res: Response) => {
    const filter: Record<string, any> = { status: PUBLISHED }
    const category = typeof req.query.category === 'string' ? req.query.category.trim() : ''
    if (category) {
       if (!isValidObjectId(category)) throw new AppError('Category not found', 404)
-      filter.category = category
+      // An ObjectId, not the string: the price sort's aggregate does not cast.
+      filter.category = new Types.ObjectId(category)
    }
    const city = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 80) : ''
    if (city) filter.city = new RegExp(`^\\s*${escapeRx(city)}\\s*$`, 'i')
    if (MODES.includes(String(req.query.mode))) filter.mode = String(req.query.mode)
    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : ''
    if (q) filter.$or = LOCALES.map((l) => ({ [`name.${l}`]: new RegExp(escapeRx(q), 'i') }))
+   if (req.query.promo === 'true') filter.$and = onPromotion()
+   const sort = SORTS.includes(String(req.query.sort)) ? String(req.query.sort) : 'recommended'
    const paging = pageOf(req.query)
    // The towns for the filter: of the current mode and category, whatever town or words are chosen.
    const townScope = { status: PUBLISHED, ...(filter.mode ? { mode: filter.mode } : {}), ...(filter.category ? { category: filter.category } : {}) }
-   const [items, total, cities] = await Promise.all([
-      Equipment.find(filter).populate('category', 'name').sort({ createdAt: -1, _id: 1 }).skip(paging.skip).limit(paging.limit).lean(),
-      Equipment.countDocuments(filter),
-      Equipment.distinct('city', townScope),
-   ])
+
+   const page = async () => {
+      if (sort === 'name') {
+         return Equipment.find(filter).collation(BY_NAME).populate('category', 'name').sort({ 'name.fr': 1, _id: 1 }).skip(paging.skip).limit(paging.limit).lean()
+      }
+      if (sort === 'recommended') {
+         return Equipment.find(filter).populate('category', 'name').sort({ createdAt: -1, _id: 1 }).skip(paging.skip).limit(paging.limit).lean()
+      }
+      // By price: the page's ids in order, then the items themselves.
+      const ids = (
+         await Equipment.aggregate([
+            { $match: filter },
+            { $addFields: { fromPrice: FROM_PRICE } },
+            { $sort: { fromPrice: sort === 'price_asc' ? 1 : -1, _id: 1 } },
+            { $skip: paging.skip },
+            { $limit: paging.limit },
+            { $project: { _id: 1 } },
+         ])
+      ).map((d) => String(d._id))
+      const found = await Equipment.find({ _id: { $in: ids } }).populate('category', 'name').lean()
+      return ids.map((id) => found.find((e) => String(e._id) === id)).filter(Boolean)
+   }
+
+   const [items, total, cities] = await Promise.all([page(), Equipment.countDocuments(filter), Equipment.distinct('city', townScope)])
    return sendResponse(res, 200, 'Equipment', {
-      items: presentEquipmentCards(items),
+      items: presentEquipmentCards(items as any[]),
       ...pageInfo(total, paging),
       // Towns with published equipment of this mode and category, for the filter.
       cities: (cities as string[]).filter(Boolean).sort((a, b) => a.localeCompare(b, 'fr')),
@@ -90,7 +146,19 @@ export const getEquipment = catchAsync(async (req: Request, res: Response, next:
       .populate('category', 'name')
       .lean()
    if (!item) return next(new AppError('Equipment not found', 404))
-   return sendResponse(res, 200, 'Equipment', { equipment: presentEquipmentDetail(item) })
+   // Under the page (2026-12-15): cards of the same mode, the same category's first.
+   const category = (item.category as any)?._id ?? item.category
+   const similar = await nearFirst(
+      (filter, limit) =>
+         Equipment.find(filter).populate('category', 'name').sort({ createdAt: -1, _id: 1 }).limit(limit).lean() as any,
+      { status: PUBLISHED, mode: item.mode },
+      [category ? { category } : null],
+      item._id
+   )
+   return sendResponse(res, 200, 'Equipment', {
+      equipment: presentEquipmentDetail(item),
+      similar: presentEquipmentCards(similar),
+   })
 })
 
 // ------------------------------------------------------ the customer's booking
@@ -108,7 +176,7 @@ const ownOrder = async (req: Request) => {
 /** GET /me/orders/:reference/contract — `{ contract }`, null until the booking is paid (or for one that takes none). */
 export const myContract = catchAsync(async (req: Request, res: Response) => {
    const order = await ownOrder(req)
-   return sendResponse(res, 200, 'OK', { contract: presentPublicContract(await contractOfOrder(order._id)) })
+   return sendResponse(res, 200, 'OK', { contract: await withIssuer(presentPublicContract(await contractOfOrder(order._id))) })
 })
 
 /** POST /me/orders/:reference/contract/sign — `{ name, signature }`; the office is e-mailed. */
@@ -122,7 +190,7 @@ export const signMyContract = catchAsync(async (req: Request, res: Response) => 
       userAgent: req.get('User-Agent'),
    })
    void emailOffice('CONTRACT_SIGNED', order._id)
-   return sendResponse(res, 200, 'Contract signed', { contract: presentPublicContract(signed) })
+   return sendResponse(res, 200, 'Contract signed', { contract: await withIssuer(presentPublicContract(signed)) })
 })
 
 /** GET /me/orders/:reference/invoices — `{ items }`, newest first, void ones included (marked). */
@@ -137,7 +205,7 @@ export const myInvoice = catchAsync(async (req: Request, res: Response, next: Ne
    const order = await ownOrder(req)
    const invoice = await Invoice.findOne({ order: order._id, number: String(req.params.number).toUpperCase().slice(0, 40) }).lean()
    if (!invoice) return next(new AppError('Invoice not found', 404))
-   return sendResponse(res, 200, 'OK', { invoice: presentPublicInvoice(invoice) })
+   return sendResponse(res, 200, 'OK', { invoice: await withIssuer(presentPublicInvoice(invoice)) })
 })
 
 const issueOut = async (req: Request, issue: any) =>

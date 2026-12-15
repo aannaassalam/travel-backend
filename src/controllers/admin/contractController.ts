@@ -19,8 +19,11 @@ import {
    templateFor,
    unknownPlaceholders,
    voidUnsigned,
+   withIssuer,
 } from '../../services/contract.service'
+import { paginate } from '../../services/adminCrud.service'
 import { issueInvoice } from '../../services/invoice.service'
+import { searchRx } from '../../services/jobs.service'
 import { notifyOrder } from '../../services/notifications/notify.service'
 import { cleanText } from '../../services/visa.service'
 import AppError from '../../utils/appError'
@@ -46,7 +49,7 @@ const loadOrder = async (req: Request) => {
 /** GET /orders/:id/contract — `{ contract }`: the current one, else the newest voided one, else null. */
 export const getContract = catchAsync(async (req: Request, res: Response) => {
    const order = await loadOrder(req)
-   return sendResponse(res, 200, 'OK', { contract: presentAdminContract(await contractOfOrder(order._id)) })
+   return sendResponse(res, 200, 'OK', { contract: await withIssuer(presentAdminContract(await contractOfOrder(order._id))) })
 })
 
 /**
@@ -75,7 +78,7 @@ export const regenerateContract = catchAsync(async (req: Request, res: Response)
       after: { number: made.number, order: order.reference, kind: made.kind, replaces: current?.number },
    })
    void notifyOrder(NOTIFICATION_EVENTS.CONTRACT_READY, order._id)
-   return sendResponse(res, 201, 'Contract generated', { contract: presentAdminContract(made) })
+   return sendResponse(res, 201, 'Contract generated', { contract: await withIssuer(presentAdminContract(made)) })
 })
 
 /**
@@ -102,7 +105,7 @@ export const signContractHere = catchAsync(async (req: Request, res: Response, n
       after: { status: signed.status },
       reason: `${side === 'AGENCY' ? 'Signed for the agency' : "The client signed on the office's screen"}: ${cleanText(req.body?.name, 120)}`,
    })
-   return sendResponse(res, 200, 'Contract signed', { contract: presentAdminContract(signed) })
+   return sendResponse(res, 200, 'Contract signed', { contract: await withIssuer(presentAdminContract(signed)) })
 })
 
 // ================================================================= templates
@@ -171,11 +174,32 @@ export const listInvoices = catchAsync(async (req: Request, res: Response) => {
    return sendResponse(res, 200, 'OK', { items: items.map(presentAdminInvoice) })
 })
 
+/**
+ * GET /invoices?q=&status=ISSUED|VOID&page=&limit= — every invoice, newest
+ * first (2026-12-11: the office's own list, beside each booking's). `q` finds
+ * a number, a booking reference or the client's name; `vertical` says whether
+ * it bills equipment or a car.
+ */
+export const listAllInvoices = catchAsync(async (req: Request, res: Response) => {
+   const filter: Record<string, any> = {}
+   if (req.query.status === 'ISSUED' || req.query.status === 'VOID') filter.status = req.query.status
+   const rx = searchRx(req.query.q)
+   if (rx) filter.$or = [{ number: rx }, { orderReference: rx }, { 'client.name': rx }]
+   const { items, ...paging } = await paginate<any>(Invoice, filter, req, {
+      sort: { issuedAt: -1, _id: -1 },
+      populate: 'order',
+   })
+   return sendResponse(res, 200, 'OK', {
+      items: items.map((i: any) => ({ ...presentAdminInvoice(i), vertical: i.order?.items?.[0]?.vertical })),
+      ...paging,
+   })
+})
+
 /** GET /invoices/:id */
 export const getInvoice = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
    const invoice = isValidObjectId(req.params.id) ? await Invoice.findById(req.params.id).lean() : null
    if (!invoice) return next(new AppError('Invoice not found', 404))
-   return sendResponse(res, 200, 'OK', { invoice: presentAdminInvoice(invoice) })
+   return sendResponse(res, 200, 'OK', { invoice: await withIssuer(presentAdminInvoice(invoice)) })
 })
 
 /** POST /invoices/:id/void `{ reason }` — the number is never reused. */

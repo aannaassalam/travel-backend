@@ -55,6 +55,7 @@ import {
 } from '../../services/jobs.service'
 import { removeCandidateProfile } from '../../services/jobAccount.service'
 import { cleanText, signedVisaLink, VISA_LINK_SECONDS } from '../../services/visa.service'
+import { nearFirst } from '../../services/similar.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { textOut } from '../../utils/clientContent'
@@ -145,7 +146,15 @@ export const listJobs = catchAsync(async (req: Request, res: Response) => {
 export const getJob = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
    const posting = await withNames(JobPosting.findOne({ reference: refOf(req), status: { $in: ['OPEN', 'CLOSED'] } }))
    if (!posting) return next(notFound('Job posting'))
-   return sendResponse(res, 200, 'OK', { posting: presentPublicPosting(posting) })
+   // Under the page (2026-12-15): open postings, the same category's first.
+   const category = (posting as any).category?._id ?? (posting as any).category
+   const similar = await nearFirst(
+      (filter, limit) => withNames(JobPosting.find(filter).sort({ publishedAt: -1, _id: -1 }).limit(limit)),
+      { status: POSTING_STATUS.OPEN },
+      [category ? { category } : null],
+      posting._id
+   )
+   return sendResponse(res, 200, 'OK', { posting: presentPublicPosting(posting), similar: similar.map(presentPublicPosting) })
 })
 
 /** GET /jobs/companies — the partners a recruiter can ask to recruit for. */

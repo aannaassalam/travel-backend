@@ -14,7 +14,7 @@ export const mountVehicleSaleRoutes = (router: express.Router) => {
    const write = requirePermission('inventory:write')
    const purge = requirePermission('inventory:delete')
 
-   // --- The lists: types, specifications, accessories ----------------------
+   // --- The lists: types, specifications, accessories, makes ----------------
    router.get('/vehicle-sales/types', read, sales.listTypes)
    router.post('/vehicle-sales/types', write, sales.createType)
    router.patch('/vehicle-sales/types/:id', write, sales.updateType)
@@ -29,6 +29,12 @@ export const mountVehicleSaleRoutes = (router: express.Router) => {
    router.post('/vehicle-sales/accessories', write, sales.createAccessory)
    router.patch('/vehicle-sales/accessories/:id', write, sales.updateAccessory)
    router.delete('/vehicle-sales/accessories/:id', purge, requireStepUp, sales.deleteAccessory)
+
+   // Makes with their models, picked in the vehicle form (2026-12-15).
+   router.get('/vehicle-sales/makes', read, sales.listMakes)
+   router.post('/vehicle-sales/makes', write, sales.createMake)
+   router.patch('/vehicle-sales/makes/:id', write, sales.updateMake)
+   router.delete('/vehicle-sales/makes/:id', purge, requireStepUp, sales.deleteMake)
 
    // The common list for an empty catalogue: only what is missing.
    router.post('/vehicle-sales/catalogue/starter', write, sales.addStarter)

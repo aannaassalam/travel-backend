@@ -19,6 +19,7 @@ import {
    IParking,
    ISaleVehicle,
    IVehicleAccessory,
+   IVehicleMake,
    IVehicleSpec,
    IVehicleType,
    nextStockRef,
@@ -27,6 +28,7 @@ import {
    SPEC_VALUE_TYPES,
    VEHICLE_CONDITIONS,
    VehicleAccessory,
+   VehicleMake,
    VehicleSpec,
    VehicleType,
 } from '../../model/vehicleSaleModel'
@@ -42,7 +44,7 @@ import {
 } from '../../services/adminCrud.service'
 import { recordAudit } from '../../services/auditLog.service'
 import { applyPromotion, touchesPromotion } from '../../services/promotion.service'
-import { addStarterCatalogue, vehicleLabel } from '../../services/vehicleSale.service'
+import { addStarterCatalogue, uniqueNames, vehicleLabel } from '../../services/vehicleSale.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { pick } from '../../utils/pick'
@@ -63,6 +65,7 @@ const ENTITY = {
    TYPE: 'VehicleType',
    SPEC: 'VehicleSpec',
    ACCESSORY: 'VehicleAccessory',
+   MAKE: 'VehicleMake',
    PARKING: 'Parking',
    VEHICLE: 'SaleVehicle',
 }
@@ -332,6 +335,71 @@ export const deleteAccessory = catchAsync(async (req: Request, res: Response, ne
 })
 
 /** POST /vehicle-sales/catalogue/starter — the common list, only what is missing. */
+// --- makes and models (2026-12-15)
+
+const makeFields: FieldMap<IVehicleMake> = {
+   id: (m) => m._id.toString(),
+   name: (m) => m.name,
+   models: (m) => m.models ?? [],
+   sortOrder: (m) => m.sortOrder,
+   isActive: (m) => m.isActive,
+   version: (m) => (m as any).__v,
+}
+
+/** Checks what the body carries; a name also sets the key that keeps it unique whatever its case. */
+const checkMake = async (body: Record<string, any>, id?: string) => {
+   if (body.name !== undefined) {
+      body.name = text(body.name, 'Name', 60, true)
+      body.key = body.name.toLowerCase()
+      if (await VehicleMake.exists({ key: body.key, ...(id ? { _id: { $ne: id } } : {}) })) {
+         throw new AppError('This make is already in the list', 409, 'DUPLICATE')
+      }
+   }
+   if (body.models !== undefined) {
+      if (!Array.isArray(body.models) || body.models.length > 300) {
+         throw new AppError('Models: a list of 300 at most', 400)
+      }
+      body.models = uniqueNames(body.models.map((m: unknown, i: number) => text(m, `Model ${i + 1}`, 60)))
+   }
+   if (body.sortOrder !== undefined) body.sortOrder = sortOrder(body.sortOrder)
+   if (body.isActive !== undefined) body.isActive = Boolean(body.isActive)
+}
+
+/** The makes in the office's order, each with how many vehicles carry its name (any case). */
+export const listMakes = catchAsync(async (_req: Request, res: Response) => {
+   const [items, rows] = await Promise.all([
+      VehicleMake.find().collation({ locale: 'fr', strength: 1 }).sort({ sortOrder: 1, name: 1 }).limit(500),
+      SaleVehicle.aggregate([{ $group: { _id: { $toLower: { $trim: { input: '$make' } } }, n: { $sum: 1 } } }]),
+   ])
+   const used = new Map(rows.map((r: any) => [String(r._id), r.n as number]))
+   return sendResponse(res, 200, 'OK', {
+      items: items.map((m) => ({ ...present(m, makeFields), vehicleCount: used.get(m.key) ?? 0 })),
+   })
+})
+
+export const createMake = catchAsync(async (req: Request, res: Response) => {
+   const body = pick(req.body, ['name', 'models', 'sortOrder', 'isActive'])
+   body.name ??= ''
+   await checkMake(body)
+   const make = await createDoc<IVehicleMake>(req, VehicleMake, body, { entityType: ENTITY.MAKE })
+   return sendResponse(res, 201, 'Make added', { make: present(make, makeFields) })
+})
+
+export const updateMake = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+   if (!isValidObjectId(req.params.id)) return next(notFound(ENTITY.MAKE))
+   const body = pick(req.body, ['name', 'models', 'sortOrder', 'isActive'])
+   await checkMake(body, req.params.id)
+   const make = await updateDoc<IVehicleMake>(req, VehicleMake, req.params.id, body, { entityType: ENTITY.MAKE })
+   return sendResponse(res, 200, 'Make saved', { make: present(make, makeFields) })
+})
+
+/** Allowed while vehicles carry the name: they keep their own make and model text. */
+export const deleteMake = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+   if (!isValidObjectId(req.params.id)) return next(notFound(ENTITY.MAKE))
+   await deleteDoc(req, VehicleMake, { _id: req.params.id }, { entityType: ENTITY.MAKE })
+   return sendResponse(res, 200, 'Make deleted', {})
+})
+
 export const addStarter = catchAsync(async (req: Request, res: Response) => {
    const added = await addStarterCatalogue()
    await recordAudit(req, {
@@ -339,7 +407,7 @@ export const addStarter = catchAsync(async (req: Request, res: Response) => {
       entityType: 'VehicleCatalogue',
       entityId: 'starter',
       after: added,
-      reason: 'Common list of types, specifications and accessories added',
+      reason: 'Common list of types, specifications, accessories and makes added',
    })
    return sendResponse(res, 200, 'Common list added', { added })
 })

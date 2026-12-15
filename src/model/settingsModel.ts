@@ -55,6 +55,8 @@ export interface ISettings extends Document {
    companyName: string
    supportEmail: string
    supportPhone: string
+   /** RCCM, Id. Nat., N° Impôt…, one per line: printed at the top of contracts and invoices. */
+   legalInfo: string
    /**
     * Public contact details, shown in the footer, on /contact and in the
     * homepage JSON-LD. They lived in three hardcoded places in the frontend,
@@ -108,6 +110,7 @@ const settingsSchema = new Schema<ISettings>(
       companyName: { type: String, default: 'Flexi Agency' },
       supportEmail: { type: String, default: '' },
       supportPhone: { type: String, default: '' },
+      legalInfo: { type: String, default: '', trim: true, maxlength: 600 },
       offices: { type: [officeSchema], default: [] },
       enabledLocales: { type: [String], default: ['fr', 'en'] },
       defaultLocale: { type: String, enum: LOCALES, default: DEFAULT_LOCALE },

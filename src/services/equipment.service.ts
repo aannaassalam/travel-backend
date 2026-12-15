@@ -35,8 +35,12 @@ const PUBLISHED = LISTING_STATUS.PUBLISHED
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
 
-/** Units in one line: far above any real booking, far below an overflow. */
-export const MAX_EQUIPMENT_QUANTITY = 1000
+/**
+ * Units in one stock action or one booking line: stocks of 100 000+ chairs or
+ * plates are real (the client, 2026-12-11), and a million units at any price
+ * stays far below a float's exact range.
+ */
+export const MAX_EQUIPMENT_QUANTITY = 1_000_000
 
 /** Equipment is ordered alone, one equipment per order: [message, code] when the requested lines break that. */
 export const equipmentRefusal = (items: { vertical?: unknown }[]): [string, string] | null => {

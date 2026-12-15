@@ -4,6 +4,7 @@ import { presentRestaurant, presentRestaurants } from '../../dto/public/catalogu
 import { bestPromoted, discountOf } from '../../model/listingModel'
 import { MenuItem, Restaurant } from '../../model/restaurantModel'
 import { fromPrices, promotedDish, withCardPrices } from '../../services/restaurantCards.service'
+import { nearFirst, wholeName } from '../../services/similar.service'
 import { pageInfo, pageOf } from './catalogueController'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
@@ -134,5 +135,17 @@ export const getRestaurant = catchAsync(async (req: Request, res: Response, next
    }
    doc.promoItem = bestPromoted(menu.filter((m) => m.isAvailable !== false))
 
-   return sendResponse(res, 200, 'Restaurant', { restaurant: presentRestaurant(doc) })
+   // Under the page (2026-12-15): cards as the list's, the same town's first.
+   const similar = await nearFirst(
+      (filter, limit) =>
+         Restaurant.find(filter).sort({ 'reviewStats.rating': -1, createdAt: -1, _id: -1 }).limit(limit).lean() as any,
+      { status: PUBLIC_STATUS },
+      [restaurant.city?.trim() ? { city: wholeName(restaurant.city) } : null],
+      restaurant._id
+   )
+
+   return sendResponse(res, 200, 'Restaurant', {
+      restaurant: presentRestaurant(doc),
+      similar: presentRestaurants(await withCardPrices(similar)),
+   })
 })

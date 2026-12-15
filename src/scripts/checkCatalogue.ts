@@ -49,7 +49,9 @@ import * as settingsModel from '../model/settingsModel'
 import SettingsModel from '../model/settingsModel'
 import { SaleVehicle } from '../model/vehicleSaleModel'
 import { releaseExpiredCashHolds } from '../services/scheduledJobs.service'
-import { vehicleSaleRefusal } from '../services/vehicleSale.service'
+import { uniqueNames, vehicleSaleRefusal } from '../services/vehicleSale.service'
+import { nearFirst, wholeName } from '../services/similar.service'
+import { officeMail } from '../services/notifications/officeMail.service'
 
 let failures = 0
 // As the website and today's app read the API (?i18n=1); older app builds are checked on their own below.
@@ -1098,6 +1100,53 @@ const main = async () => {
       const ride: any = plain(presentPublicCategory({ _id: new Types.ObjectId(), name: { fr: 'B' }, seats: 4, costPerKm: { CDF: 1 }, costPerHour: { CDF: 1 }, processingFee: { CDF: 0 } }))
       assert.ok(!('processingFee' in ride))
       for (const out of [listing, hotel, restaurant, vehicle, ride]) assert.ok(!/cost/i.test(JSON.stringify(out)), JSON.stringify(out))
+   })
+
+   console.log('\nRound 15 (2026-12-15)')
+   check('names: each once whatever the case, the first spelling kept, blanks dropped', () => {
+      assert.deepStrictEqual(uniqueNames(['Hilux', ' hilux ', '', 'Prado', 7, 'HILUX', ' Prado']), ['Hilux', 'Prado'])
+   })
+   check('a town picked from a list matches its whole name only, in any case', () => {
+      const t = wholeName('Mbuji-Mayi')
+      assert.ok(t.test(' mbuji-mayi ') && !t.test('Mbuji-Mayi Est') && !t.test('Kinshasa'))
+      assert.ok(wholeName('a.b (c)').test('A.B (C)') && !wholeName('a.b').test('axb'), 'typed text is not a pattern')
+   })
+   await checkAsync('similar items: the closest level first, then the next, then any other; never the item; at most the limit', async () => {
+      const asked: any[] = []
+      const batches = [[{ _id: 'a' }], [{ _id: 'b' }, { _id: 'c' }], [{ _id: 'd' }, { _id: 'e' }]]
+      const found = await nearFirst(
+         async (filter, limit) => {
+            asked.push({ filter, limit })
+            return batches[asked.length - 1].slice(0, limit)
+         },
+         { vertical: 'BUS' },
+         [{ same: 'route' }, null, { same: 'town' }],
+         'self',
+         4
+      )
+      assert.deepStrictEqual(found.map((d) => d._id), ['a', 'b', 'c', 'd'])
+      assert.deepStrictEqual(asked.map((a) => a.limit), [4, 3, 1], 'each level asks only for what is still missing; null is skipped')
+      assert.deepStrictEqual(asked[1].filter.$and[1], { same: 'town' })
+      assert.deepStrictEqual(asked[2].filter.$and[1], {}, 'the last level is any other')
+      assert.deepStrictEqual(asked[2].filter.$and[2], { _id: { $nin: ['self', 'a', 'b', 'c'] } }, 'never the item, never twice')
+   })
+   check("the office e-mail names a round trip's way back and counts its passengers once", () => {
+      const leg = (label: string, startDate: string) => ({ vertical: 'BUS', listingLabel: label, quantity: 2, passengers: { adults: 2 }, startDate: new Date(startDate) })
+      const mail = officeMail('NEW', {
+         reference: 'FA-2',
+         items: [leg('Lubumbashi → Kolwezi', '2026-12-19T07:00:00Z'), leg('Kolwezi → Lubumbashi', '2026-12-24T16:00:00Z')],
+         travelDate: new Date('2026-12-19T07:00:00Z'),
+         travellers: [{}, {}],
+         chargedTotal: 100,
+         chargedCurrency: 'CDF',
+         paymentMethod: 'CASH',
+         paymentStatus: 'UNPAID',
+         status: 'SUBMITTED',
+      }, { firstName: 'A', phone: '+243810000042' })
+      assert.ok(mail.text.includes('Lubumbashi → Kolwezi, return Kolwezi → Lubumbashi'), mail.text)
+      assert.ok(mail.text.includes('2026-12-19 07:00, return 2026-12-24 16:00'), mail.text)
+      assert.ok(mail.text.includes('Quantity / travellers: 2 · 2 travellers'), mail.text)
+      assert.ok(!mail.text.includes('more)'), mail.text)
    })
 
    console.log(

@@ -15,7 +15,8 @@ import {
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
-import { pageInfo, pageOf } from './catalogueController'
+import { BY_NAME, pageInfo, pageOf } from './catalogueController'
+import { nearFirst } from '../../services/similar.service'
 
 /**
  * Vehicles for sale, public: the deep search, its facets and the vehicle page.
@@ -145,6 +146,8 @@ const SORTS: Record<string, Record<string, 1 | -1>> = {
    priceDesc: { 'sellPrice.CDF': -1, _id: 1 },
    yearDesc: { year: -1, _id: 1 },
    mileageAsc: { mileageKm: 1, _id: 1 },
+   // A→Z: make, then model (accents and case ignored), the newest year first.
+   name: { make: 1, model: 1, year: -1, _id: 1 },
 }
 
 /** What a card needs alongside the vehicle. */
@@ -161,7 +164,13 @@ export const searchVehicles = catchAsync(async (req: Request, res: Response) => 
    const sortKey = str(req.query.sort) ?? 'newest'
    const sort = Object.hasOwn(SORTS, sortKey) ? SORTS[sortKey] : SORTS.newest
    const [docs, total] = await Promise.all([
-      withCardRefs(SaleVehicle.find(filter).sort(sort).skip(paging.skip).limit(paging.limit)).lean(),
+      withCardRefs(
+         SaleVehicle.find(filter)
+            .collation(sort === SORTS.name ? BY_NAME : { locale: 'simple' })
+            .sort(sort)
+            .skip(paging.skip)
+            .limit(paging.limit)
+      ).lean(),
       SaleVehicle.countDocuments(filter),
    ])
    sendResponse(res, 200, 'Vehicles', { items: presentVehicleCards(docs), ...pageInfo(total, paging) })
@@ -276,5 +285,20 @@ export const getVehicle = catchAsync(async (req: Request, res: Response) => {
       .lean()
    if (!vehicle || vehicle.parking?.status !== PUBLISHED) throw new AppError('Vehicle not found', 404)
    const accessories = await VehicleAccessory.find({ isActive: true }).sort({ sortOrder: 1, key: 1 }).lean()
-   sendResponse(res, 200, 'Vehicle', { vehicle: presentVehicleDetail(vehicle, accessories) })
+   // Under the page (2026-12-15): the same make and model first, then the same type or make.
+   const type = vehicle.vehicleType?._id
+   const make = vehicle.make?.trim() ? exact(vehicle.make) : null
+   const similar = await nearFirst(
+      (filter, limit) => withCardRefs(SaleVehicle.find(filter).sort(SORTS.newest).limit(limit)).lean() as any,
+      { ...ON_SALE, parking: { $in: await Parking.distinct('_id', { status: PUBLISHED }) } },
+      [
+         make && vehicle.model?.trim() ? { make, model: exact(vehicle.model) } : null,
+         type || make ? { $or: [type && { vehicleType: type }, make && { make }].filter(Boolean) } : null,
+      ],
+      vehicle._id
+   )
+   sendResponse(res, 200, 'Vehicle', {
+      vehicle: presentVehicleDetail(vehicle, accessories),
+      similar: presentVehicleCards(similar),
+   })
 })

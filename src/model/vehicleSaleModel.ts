@@ -58,6 +58,35 @@ const vehicleTypeSchema = new Schema<IVehicleType>(
 
 export const VehicleType = mongoose.model<IVehicleType>('VehicleType', vehicleTypeSchema, 'vehicletypes')
 
+/**
+ * A make with its models, recorded in advance: the vehicle form picks from
+ * them instead of typing (the client, 2026-12-15). A vehicle keeps the plain
+ * make and model it was saved with, so editing or deleting an entry here
+ * changes no vehicle.
+ */
+export interface IVehicleMake extends Document {
+   _id: Types.ObjectId
+   name: string
+   /** The name in lower case: "Toyota" and "toyota" are one make. */
+   key: string
+   models: string[]
+   sortOrder: number
+   isActive: boolean
+}
+
+const vehicleMakeSchema = new Schema<IVehicleMake>(
+   {
+      name: { type: String, required: true, trim: true, maxlength: 60 },
+      key: { type: String, required: true, unique: true },
+      models: { type: [String], default: [] },
+      sortOrder: { type: Number, default: 0 },
+      isActive: { type: Boolean, default: true },
+   },
+   { timestamps: true, optimisticConcurrency: true }
+)
+
+export const VehicleMake = mongoose.model<IVehicleMake>('VehicleMake', vehicleMakeSchema, 'vehiclemakes')
+
 export interface ISpecChoice {
    key: string
    label: Localized

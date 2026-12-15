@@ -5,7 +5,7 @@ import slugify from 'slugify'
 import { AUDIT_ACTIONS } from '../../constants/admin.constants'
 import { LISTING_STATUS, VERTICALS } from '../../constants/domain.constants'
 import { Hotel } from '../../model/hotelModel'
-import { Listing } from '../../model/listingModel'
+import { BUS_CLASSES, FLIGHT_CABINS, Listing } from '../../model/listingModel'
 import { Location } from '../../model/locationModel'
 import { Restaurant } from '../../model/restaurantModel'
 import { Supplier } from '../../model/supplierModel'
@@ -464,7 +464,7 @@ const GROUPS: Record<string, GroupSpec> = {
          col('duration_minutes', 'Flight time (minutes)', 'int', 'attributes.durationMinutes', '150',
             'How long the flight takes, to show the arrival time. Optional.', { min: 1, max: 2880 }),
          col('cabin', 'Cabin', 'enum', 'attributes.cabin', 'ECONOMY', 'The class of travel.',
-            { options: ['ECONOMY', 'PREMIUM', 'BUSINESS', 'FIRST'] }),
+            { options: [...FLIGHT_CABINS] }),
          col('baggage', 'Baggage allowance', 'text', 'attributes.baggage',
             '1 bagage en soute 23 kg + 1 bagage cabine', 'What is included.', { max: 300 }),
          col('fare_rules', 'Fare rules', 'text', 'attributes.fareRules',
@@ -495,6 +495,8 @@ const GROUPS: Record<string, GroupSpec> = {
             { required: true }),
          col('duration_minutes', 'Journey time (minutes)', 'int', 'attributes.durationMinutes', '360',
             'How long the journey takes, to show the arrival time. Optional.', { min: 1, max: 4320 }),
+         col('class', 'Class', 'enum', 'attributes.cabin', 'STANDARD', 'The class of travel: STANDARD (simple), BUSINESS or VIP.',
+            { options: [...BUS_CLASSES] }),
          col('vehicle_class', 'Vehicle class', 'text', 'attributes.vehicleClass', 'Climatisé',
             'For example Climatisé, VIP, Standard.', { max: 120 }),
          col('route_stops', 'Stops on the way', 'list', 'attributes.routeStops',

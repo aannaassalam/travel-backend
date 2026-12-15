@@ -52,6 +52,7 @@ export const mountEquipmentRoutes = (router: express.Router) => {
 
    router.post('/orders/:id/invoices', ordWrite, ct.createInvoice)
    router.get('/orders/:id/invoices', ordRead, ct.listInvoices)
+   router.get('/invoices', ordRead, ct.listAllInvoices)
    router.get('/invoices/:id', ordRead, ct.getInvoice)
    router.post('/invoices/:id/void', ordWrite, ct.voidInvoice)
 

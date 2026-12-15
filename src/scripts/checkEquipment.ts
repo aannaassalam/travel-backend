@@ -16,6 +16,8 @@
 import assert from 'assert'
 import { Types } from 'mongoose'
 
+import { VERTICALS } from '../constants/domain.constants'
+
 import { createOrder } from '../controllers/public/orderController'
 import { presentOrder } from '../dto/public/order.dto'
 import { presentEquipmentDetail } from '../dto/public/equipment.dto'
@@ -33,6 +35,7 @@ import {
    contractVars,
    durationText,
    generateContract,
+   issuerOf,
    parseSignature,
    renderContract,
    statusAfterSigning,
@@ -44,7 +47,9 @@ import {
    commitEquipmentOf,
    equipmentRefusal,
    installEquipmentOf,
+   MAX_EQUIPMENT_QUANTITY,
    overlapHours,
+   parseCount,
    parseInstallation,
    releaseEquipmentOf,
    replaceUnits,
@@ -573,6 +578,50 @@ const main = async () => {
       const p = reportPeriod('2030-01-01', '2030-01-30')
       assert.strictEqual((p.to.getTime() - p.from.getTime()) / 3_600_000, 720)
       assert.strictEqual((() => { try { reportPeriod('2030-02-01', '2030-01-01') } catch (e: any) { return e.code } })(), 'INVALID_PERIOD')
+   })
+
+   console.log('\nRound 14 (2026-12-11)')
+
+   await run('a stock count up to a million (100 000 chairs are real); more is refused', () => {
+      assert.strictEqual(MAX_EQUIPMENT_QUANTITY, 1_000_000)
+      assert.strictEqual(parseCount(1_000_000), 1_000_000)
+      assert.strictEqual(parseCount('9000'), 9000)
+      const code = (raw: unknown) => { try { parseCount(raw) } catch (e: any) { return e.code } }
+      assert.strictEqual(code(1_000_001), 'INVALID_COUNT')
+      assert.strictEqual(code(0), 'INVALID_COUNT')
+      assert.strictEqual(code(2.5), 'INVALID_COUNT')
+   })
+
+   await run('the issuer at the top of a contract: the default office only (never the support contact), legal lines without blanks', () => {
+      const issuer = issuerOf({
+         companyName: 'Flexi Agency',
+         supportPhone: '+243800000000',
+         supportEmail: 'support@example.test',
+         legalInfo: 'RCCM : CD/KWZ/1\n\n  Id. Nat. : 01-2 \n',
+         offices: [
+            { streetAddress: 'Avenue A', city: 'Lubumbashi', phone: '+243811111111', email: 'lsh@example.test', isPrimary: false },
+            { streetAddress: "Route de l'aéroport", city: 'Kolwezi', phone: '+243970000000', email: '', isPrimary: true },
+         ],
+      })
+      assert.deepStrictEqual(issuer, {
+         name: 'Flexi Agency',
+         address: "Route de l'aéroport, Kolwezi",
+         phone: '+243970000000',
+         email: '',
+         legal: ['RCCM : CD/KWZ/1', 'Id. Nat. : 01-2'],
+      })
+      assert.deepStrictEqual(issuerOf({}), { name: 'Flexi Agency', address: '', phone: '', email: '', legal: [] })
+   })
+
+   await run('contracts and invoices: car rentals and equipment only — every other service is refused (the user, 2026-12-11)', async () => {
+      for (const vertical of Object.values(VERTICALS)) {
+         const order = { status: 'CONFIRMED', items: [{ vertical }], ...(vertical === VERTICALS.EQUIPMENT ? { equipment: { mode: 'RENTAL' } } : {}) }
+         const takes = vertical === VERTICALS.CAR || vertical === VERTICALS.EQUIPMENT
+         assert.strictEqual(Boolean(contractKindOf(order)), takes, `contract for ${vertical}`)
+         if (!takes) {
+            await assert.rejects(issueInvoice(order, {}, 'check'), (e: any) => e.code === 'INVOICE_NOT_APPLICABLE', `invoice for ${vertical}`)
+         }
+      }
    })
 
    console.log(failures ? `\n${failures} check(s) FAILED\n` : '\nAll equipment checks passed\n')

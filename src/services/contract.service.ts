@@ -229,7 +229,7 @@ export const generateContract = async (order: any) => {
    ])
    const wanted = customerLocale(order.consent?.locale, (customer as any)?.locale) === 'en' ? 'en' : 'fr'
    const lang: 'fr' | 'en' = wanted === 'en' && template.body.en?.trim() ? 'en' : 'fr'
-   const office = settings.offices?.find((o: any) => o.isPrimary) ?? settings.offices?.[0]
+   const office = primaryOffice(settings)
    const number = await freshContractNumber()
    const vars = contractVars(order, {
       number,
@@ -370,3 +370,34 @@ export const signContract = async (
    )
    return updated
 }
+
+// ------------------------------------------------------------------- issuer
+
+/** The office contracts and invoices name: the primary one, else the first. */
+const primaryOffice = (settings: any) => settings?.offices?.find((o: any) => o.isPrimary) ?? settings?.offices?.[0]
+
+/**
+ * Who issues contracts and invoices, as printed at their top right beside the
+ * logo (the client, 2026-12-11): the company name, then the address, phone and
+ * e-mail of the office marked as the default ("Principal") in Settings →
+ * Offices — only those, never the support contact (the user, 2026-12-11) —
+ * and the legal lines (RCCM, Id. Nat., N° Impôt…). Today's settings, not a
+ * copy kept with the document, so a contract made before the lines were typed
+ * shows them too.
+ */
+export const issuerOf = (settings: any) => {
+   const office = primaryOffice(settings)
+   return {
+      name: settings?.companyName || 'Flexi Agency',
+      address: [office?.streetAddress, office?.city].filter(Boolean).join(', '),
+      phone: office?.phone || '',
+      email: office?.email || '',
+      legal: String(settings?.legalInfo ?? '')
+         .split('\n')
+         .map((line) => line.trim())
+         .filter(Boolean),
+   }
+}
+
+/** A presented contract or invoice with `issuer`; null stays null. */
+export const withIssuer = async <T extends object>(doc: T | null) => (doc ? { ...doc, issuer: issuerOf(await getSettings()) } : null)

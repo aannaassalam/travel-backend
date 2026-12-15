@@ -76,21 +76,32 @@ export const officeMail = (stage: BookingStage, order: any, customer: any, ride?
       ? SERVICE_NAMES[first.vertical] ?? first.vertical.charAt(0) + first.vertical.slice(1).toLowerCase().replace(/_/g, ' ')
       : ''
    const people = ride?.passengers ?? order.travellers?.length
+   // A round trip (2026-12-15): two bus or flight tickets for the same people, the way back second.
+   const back =
+      items.length === 2 && items.every((i) => ['BUS', 'FLIGHT'].includes(i.vertical)) && items[1].startDate
+         ? items[1]
+         : undefined
    const rows: [string, string][] = [
       ['Reference', order.reference],
       [
          'Service',
          [vertical, first?.listingLabel].filter(Boolean).join(' · ') +
-            (items.length > 1 ? ` (+${items.length - 1} more)` : ''),
+            (back ? `, return ${back.listingLabel}` : items.length > 1 ? ` (+${items.length - 1} more)` : ''),
       ],
-      ['Date', rv ? `${route}, ${rv.departure_date}` : travelWhen(order)],
+      [
+         'Date',
+         rv
+            ? `${route}, ${rv.departure_date}`
+            : travelWhen(order) +
+              (back ? `, return ${new Date(back.startDate).toISOString().slice(0, 16).replace('T', ' ')}` : ''),
+      ],
       // A meal or Duty Free order: where it goes (the point or zone, then the address).
       ...(order.delivery
          ? [['Delivery', [resolveLocalized(order.delivery.zoneName, 'en'), order.delivery.address].filter(Boolean).join(' · ')] as [string, string]]
          : []),
       [
          'Quantity / travellers',
-         [items.reduce((n, i) => n + (i.quantity ?? 0), 0), people && `${people} traveller${people > 1 ? 's' : ''}`]
+         [back ? first.quantity : items.reduce((n, i) => n + (i.quantity ?? 0), 0), people && `${people} traveller${people > 1 ? 's' : ''}`]
             .filter(Boolean)
             .join(' · '),
       ],

@@ -101,6 +101,11 @@ export const discountOf = (x?: Parameters<typeof livePromotion>[0], now = Date.n
  * its sell price. All of an offer's prices share its one end date,
  * `promoEndsAt`. `label` names it in the office's error messages.
  */
+/** A flight's class of travel. */
+export const FLIGHT_CABINS = ['ECONOMY', 'PREMIUM', 'BUSINESS', 'FIRST'] as const
+/** A bus's (the client, 2026-12-11: "simple, business or VIP"). */
+export const BUS_CLASSES = ['STANDARD', 'BUSINESS', 'VIP'] as const
+
 export interface PromoSlot {
    promo: string
    sell: string
@@ -154,13 +159,13 @@ export const bestDiscountOf = (l: any, now = Date.now()) =>
    Math.max(0, ...promoSlotsOf(l?.vertical).map((s) => discountOf(slotView(l, s), now)))
 
 /** A slot's old price above its sell price, as a query clause. */
-const runningClause = ({ promo, sell }: PromoSlot) => ({
+export const runningClause = ({ promo, sell }: PromoSlot) => ({
    [`${promo}.CDF`]: { $gt: 0 },
    $expr: { $and: [{ $gt: [`$${sell}.CDF`, 0] }, { $gt: [`$${promo}.CDF`, `$${sell}.CDF`] }] },
 })
 
 /** Through its last day in Kinshasa, or with no end date. */
-const notEndedClause = (now: number) => ({
+export const notEndedClause = (now: number) => ({
    $or: [{ promoEndsAt: null }, { promoEndsAt: { $gte: new Date(`${kinshasaDay(now)}T00:00:00.000Z`) } }],
 })
 
@@ -234,7 +239,8 @@ const attributesSchema = new Schema(
             arrivesAt: Date,
          },
       ],
-      cabin: { type: String, enum: ['ECONOMY', 'PREMIUM', 'BUSINESS', 'FIRST'] },
+      /** The class of travel: a flight's `FLIGHT_CABINS`, a bus's `BUS_CLASSES` (2026-12-11). */
+      cabin: { type: String, enum: [...new Set([...FLIGHT_CABINS, ...BUS_CLASSES])] },
       baggage: localizedText(),
       fareRules: localizedText(),
       bookingDeadline: Date,
@@ -512,6 +518,8 @@ listingSchema.methods.publishBlockers = function (): string[] {
       if (!this.supplier) b.push('Choose the travel agency (supplier)')
       if (!a.destination) b.push('The destination is required')
       else if (a.destination === this.city) b.push('The destination must differ from the departure point')
+      const classes: readonly string[] = this.vertical === VERTICALS.FLIGHT ? FLIGHT_CABINS : BUS_CLASSES
+      if (a.cabin && !classes.includes(a.cabin)) b.push('Choose the class from the list')
       if (!hasTimetable(a)) {
          b.push(
             this.vertical === VERTICALS.FLIGHT

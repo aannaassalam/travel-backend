@@ -23,7 +23,8 @@ import {
 import { MenuItem, Restaurant } from '../../model/restaurantModel'
 import { timesOn, weekdayOf } from '../../services/orders/schedule.service'
 import { cardPricesFor, promotedDish } from '../../services/restaurantCards.service'
-import { vehicleCities } from '../../services/vehicleSale.service'
+import { uniqueNames, vehicleCities } from '../../services/vehicleSale.service'
+import { nearFirst, wholeName } from '../../services/similar.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
@@ -98,7 +99,12 @@ const SORTS: Record<string, Record<string, 1 | -1>> = {
    rating: { 'reviewStats.rating': -1, 'sellPrice.CDF': 1, _id: 1 },
    departure: { 'attributes.departsAt': 1, validUntil: 1, _id: 1 },
    recommended: { 'reviewStats.rating': -1, 'sellPrice.CDF': 1, _id: 1 },
+   // A→Z on the French title, accents and case ignored (`BY_NAME`).
+   name: { 'title.fr': 1, _id: 1 },
 }
+
+/** How a French reader sorts names: "école" beside "Ecole", "a" beside "A". */
+export const BY_NAME = { locale: 'fr', strength: 1 }
 
 /** Still bookable: routes and properties have no stock count; anything else must have some left. */
 const inStock = (l: any) =>
@@ -204,8 +210,6 @@ export const searchListings = catchAsync(async (req: Request, res: Response) => 
       ]
    }
 
-   if (str(q.city)) filter.city = rx(str(q.city)!)
-
    /**
     * A bus or flight is a route: it leaves from `city` for
     * `attributes.destination`, on the days its timetable runs. Searching one
@@ -213,6 +217,15 @@ export const searchListings = catchAsync(async (req: Request, res: Response) => 
     * not an answer to "going to Kinshasa".
     */
    const route = Boolean(vertical && isScheduledRoute(vertical))
+
+   // The sidebar's town. A route's is either end: leaving from it or going to it (2026-12-15).
+   const town = str(q.city)
+   if (town && route) {
+      filter.$and = [
+         ...(filter.$and ?? []),
+         { $or: [{ city: wholeName(town) }, { 'attributes.destination': wholeName(town) }] },
+      ]
+   } else if (town) filter.city = rx(town)
    const day = parseDay(q.from)
    if (route) {
       if (str(q.origin)) filter.city = rx(str(q.origin)!)
@@ -330,7 +343,12 @@ export const searchListings = catchAsync(async (req: Request, res: Response) => 
    const [docs, total] = await Promise.all([
       rank
          ? rankedPage(filter, sort, rank, paging)
-         : Listing.find(filter).sort(sort).skip(paging.skip).limit(paging.limit).lean({ virtuals: false }),
+         : Listing.find(filter)
+              .collation(sortKey === 'name' ? BY_NAME : { locale: 'simple' })
+              .sort(sort)
+              .skip(paging.skip)
+              .limit(paging.limit)
+              .lean({ virtuals: false }),
       Listing.countDocuments(filter),
    ])
 
@@ -346,14 +364,32 @@ export const getListing = catchAsync(async (req: Request, res: Response) => {
 
    if (!listing) throw new AppError('Listing not found', 404)
 
-   const related = await Listing.find({
-      vertical: (listing as any).vertical,
-      _id: { $ne: (listing as any)._id },
-      status: LISTING_STATUS.PUBLISHED,
-   })
-      .sort({ 'reviewStats.rating': -1 })
-      .limit(4)
-      .lean({ virtuals: false })
+   // Under the page, the most alike first (2026-12-15): a route's same trip
+   // with other operators, then routes through either town; anything else,
+   // its town (a property, of the same type too).
+   const l = listing as any
+   const town = (t: unknown) => (typeof t === 'string' && t.trim() ? wholeName(t) : undefined)
+   const [from, to] = [town(l.city), town(l.attributes?.destination)]
+   const near = isScheduledRoute(l.vertical)
+      ? [
+           from && to ? { city: from, 'attributes.destination': to } : null,
+           from || to
+              ? { $or: [from, to].filter(Boolean).flatMap((t) => [{ city: t }, { 'attributes.destination': t }]) }
+              : null,
+        ]
+      : [
+           from && l.vertical === VERTICALS.PROPERTY && l.attributes?.propertyType
+              ? { city: from, 'attributes.propertyType': l.attributes.propertyType }
+              : null,
+           from ? { city: from } : null,
+        ]
+   const related = await nearFirst(
+      (filter, limit) =>
+         Listing.find(filter).sort({ 'reviewStats.rating': -1, _id: 1 }).limit(limit).lean({ virtuals: false }) as any,
+      { vertical: l.vertical, status: LISTING_STATUS.PUBLISHED },
+      near,
+      l._id
+   )
 
    sendResponse(res, 200, 'Listing', {
       listing: presentListing(listing as any),
@@ -444,6 +480,7 @@ export const searchHotels = catchAsync(async (req: Request, res: Response) => {
       if (sort === 'discount') return discountOf(b.promoItem) - discountOf(a.promoItem)
       if (sort === 'price_asc') return baseAmount(a.fromPrice) - baseAmount(b.fromPrice)
       if (sort === 'price_desc') return baseAmount(b.fromPrice) - baseAmount(a.fromPrice)
+      if (sort === 'name') return String(a.name?.fr ?? '').localeCompare(String(b.name?.fr ?? ''), 'fr', { sensitivity: 'base' })
       return (b.reviewStats?.rating ?? 0) - (a.reviewStats?.rating ?? 0)
    })
 
@@ -463,13 +500,15 @@ export const getHotel = catchAsync(async (req: Request, res: Response) => {
 
    const rooms = await roomsOf([(hotel as any)._id])
 
-   const others = await Hotel.find({
-      _id: { $ne: (hotel as any)._id },
-      status: LISTING_STATUS.PUBLISHED,
-   })
-      .sort({ 'reviewStats.rating': -1 })
-      .limit(4)
-      .lean({ virtuals: false })
+   // Up to 8, the same town's first (2026-12-15).
+   const town = typeof (hotel as any).city === 'string' && (hotel as any).city.trim() ? wholeName((hotel as any).city) : null
+   const others = await nearFirst(
+      (filter, limit) =>
+         Hotel.find(filter).sort({ 'reviewStats.rating': -1, _id: 1 }).limit(limit).lean({ virtuals: false }) as any,
+      { status: LISTING_STATUS.PUBLISHED },
+      [town && { city: town }],
+      (hotel as any)._id
+   )
 
    /**
     * `fromPrice` is computed from room prices, not stored on the hotel — so raw
@@ -486,6 +525,9 @@ export const getHotel = catchAsync(async (req: Request, res: Response) => {
 })
 
 /* ------------------------------------------------------------------- facets */
+
+/** Each town once (its first spelling, however else it was typed), A→Z as a French reader sorts. */
+const towns = (...lists: unknown[][]) => uniqueNames(lists.flat()).sort((a, b) => a.localeCompare(b, 'fr'))
 
 /**
  * GET /api/v1/catalogue/facets
@@ -518,6 +560,17 @@ export const getFacets = catchAsync(async (_req: Request, res: Response) => {
          // Towns with a vehicle for sale; the deep search's own choices are /vehicles/facets.
          vehicleCities(),
       ])
+
+   // The town filter of each results page (2026-12-15); a route's are both its ends.
+   const onSale = (vertical: string) => ({ vertical, status: { $in: PUBLIC_STATUSES } })
+   const [flightFrom, flightTo, busFrom, busTo, carTowns, hotelTowns] = await Promise.all([
+      Listing.distinct('city', onSale(VERTICALS.FLIGHT)),
+      Listing.distinct('attributes.destination', onSale(VERTICALS.FLIGHT)),
+      Listing.distinct('city', onSale(VERTICALS.BUS)),
+      Listing.distinct('attributes.destination', onSale(VERTICALS.BUS)),
+      Listing.distinct('city', onSale(VERTICALS.CAR)),
+      Hotel.distinct('city', { status: { $in: PUBLIC_STATUSES } }),
+   ])
 
    const priceBounds: Record<string, [number, number]> = {}
    for (const r of ranges as any[]) priceBounds[r._id] = [r.min ?? 0, r.max ?? 0]
@@ -557,6 +610,12 @@ export const getFacets = catchAsync(async (_req: Request, res: Response) => {
       ].sort(),
       priceBounds,
       vehicleCities: saleCities,
+      citiesBy: {
+         HOTEL: towns(hotelTowns),
+         FLIGHT: towns(flightFrom, flightTo),
+         BUS: towns(busFrom, busTo),
+         CAR: towns(carTowns),
+      },
    })
 })
 

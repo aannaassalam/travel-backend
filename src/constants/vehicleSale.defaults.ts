@@ -125,3 +125,30 @@ export const STARTER_ACCESSORIES: { key: string; name: Localized; group: Localiz
    { key: 'treuil', group: UTILITY, name: t('Treuil', 'Winch', 'Guincho', 'Cabrestante', '绞盘', 'ونش', 'Лебёдка') },
    { key: 'attelage', group: UTILITY, name: t('Attelage', 'Tow bar', 'Engate de reboque', 'Enganche de remolque', '拖车钩', 'وصلة قطر', 'Фаркоп') },
 ]
+
+/**
+ * The makes most sold in the DRC, each with its common models (2026-12-15).
+ * Names are brand names, the same in every language; the office edits them.
+ */
+export const STARTER_MAKES: { name: string; models: string[] }[] = [
+   { name: 'Toyota', models: ['Land Cruiser', 'Land Cruiser Prado', 'Hilux', 'Fortuner', 'RAV4', 'Corolla', 'Camry', 'Yaris', 'Vitz', 'IST', 'Rush', 'Noah', 'Hiace', 'Coaster'] },
+   { name: 'Nissan', models: ['Patrol', 'Navara', 'Hardbody', 'X-Trail', 'Qashqai', 'Sunny', 'Almera', 'Urvan'] },
+   { name: 'Mitsubishi', models: ['Pajero', 'Pajero Sport', 'L200', 'Outlander', 'Canter'] },
+   { name: 'Hyundai', models: ['Tucson', 'Santa Fe', 'Creta', 'Elantra', 'Accent', 'i10', 'H-1'] },
+   { name: 'Kia', models: ['Sportage', 'Sorento', 'Seltos', 'Rio', 'Picanto'] },
+   { name: 'Mercedes-Benz', models: ['Classe C', 'Classe E', 'Classe G', 'GLC', 'GLE', 'Sprinter', 'Actros'] },
+   { name: 'Land Rover', models: ['Defender', 'Discovery', 'Range Rover', 'Range Rover Sport'] },
+   { name: 'Lexus', models: ['LX', 'GX', 'RX', 'ES'] },
+   { name: 'Suzuki', models: ['Jimny', 'Vitara', 'Swift', 'Ertiga', 'Alto'] },
+   { name: 'Isuzu', models: ['D-Max', 'MU-X', 'NPR', 'FVR'] },
+   { name: 'Ford', models: ['Ranger', 'Everest', 'Explorer', 'Transit'] },
+   { name: 'Volkswagen', models: ['Amarok', 'Touareg', 'Tiguan', 'Golf', 'Polo'] },
+   { name: 'Honda', models: ['CR-V', 'Civic', 'Accord', 'Fit'] },
+   { name: 'Mazda', models: ['BT-50', 'CX-5', 'Mazda3', 'Demio'] },
+   { name: 'Peugeot', models: ['3008', '5008', '508', 'Partner', 'Boxer'] },
+   { name: 'Renault', models: ['Duster', 'Logan', 'Kangoo', 'Master'] },
+   { name: 'Jeep', models: ['Wrangler', 'Grand Cherokee'] },
+   { name: 'Chevrolet', models: ['Tahoe', 'Silverado', 'Captiva'] },
+   { name: 'Foton', models: ['Tunland', 'View'] },
+   { name: 'Sinotruk', models: ['Howo'] },
+]

@@ -1,12 +1,13 @@
 import { Types } from 'mongoose'
 import { LISTING_STATUS, VERTICALS } from '../constants/domain.constants'
-import { STARTER_ACCESSORIES, STARTER_SPECS, STARTER_TYPES } from '../constants/vehicleSale.defaults'
+import { STARTER_ACCESSORIES, STARTER_MAKES, STARTER_SPECS, STARTER_TYPES } from '../constants/vehicleSale.defaults'
 import { resolveLocalized, toLocalized } from '../model/shared.schema'
 import {
    Parking,
    SaleVehicle,
    VEHICLE_AVAILABILITY,
    VehicleAccessory,
+   VehicleMake,
    VehicleSpec,
    VehicleType,
 } from '../model/vehicleSaleModel'
@@ -93,8 +94,17 @@ export const vehicleCities = async () => {
 }
 
 /** The common list (vehicleSale.defaults), where its slug or key is missing. Returns how many of each it added. */
+/** Each name once, whatever its case, trimmed, blanks dropped, in the order given. */
+export const uniqueNames = (names: unknown[]) => {
+   const seen = new Map<string, string>()
+   for (const n of names) {
+      if (typeof n === 'string' && n.trim() && !seen.has(n.trim().toLowerCase())) seen.set(n.trim().toLowerCase(), n.trim())
+   }
+   return [...seen.values()]
+}
+
 export const addStarterCatalogue = async () => {
-   const added = { types: 0, specs: 0, accessories: 0 }
+   const added = { types: 0, specs: 0, accessories: 0, makes: 0 }
    for (const [i, { slug, ...rest }] of STARTER_TYPES.entries()) {
       const r = await VehicleType.updateOne({ slug }, { $setOnInsert: { ...rest, sortOrder: i } }, { upsert: true })
       added.types += r.upsertedCount
@@ -110,6 +120,26 @@ export const addStarterCatalogue = async () => {
    for (const [i, { key, ...rest }] of STARTER_ACCESSORIES.entries()) {
       const r = await VehicleAccessory.updateOne({ key }, { $setOnInsert: { ...rest, sortOrder: i } }, { upsert: true })
       added.accessories += r.upsertedCount
+   }
+   // Makes (2026-12-15): the common ones, and those already typed on vehicles
+   // with their models. A make already in the list is left as the office has it.
+   const makes = new Map<string, { name: string; models: string[] }>()
+   const addMake = (name: unknown, models: unknown[]) => {
+      if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) return
+      const key = name.trim().toLowerCase()
+      const entry = makes.get(key) ?? { name: name.trim(), models: [] }
+      entry.models = uniqueNames([...entry.models, ...models.filter((m) => String(m ?? '').trim().length <= 60)]).slice(0, 300)
+      makes.set(key, entry)
+   }
+   for (const m of STARTER_MAKES) addMake(m.name, m.models)
+   const typed: { _id: { make?: string; model?: string } }[] = await SaleVehicle.aggregate([
+      { $group: { _id: { make: '$make', model: '$model' } } },
+      { $sort: { '_id.make': 1, '_id.model': 1 } },
+   ])
+   for (const { _id } of typed) addMake(_id.make, [_id.model])
+   for (const [i, [key, make]] of [...makes].entries()) {
+      const r = await VehicleMake.updateOne({ key }, { $setOnInsert: { ...make, sortOrder: i } }, { upsert: true })
+      added.makes += r.upsertedCount
    }
    return added
 }

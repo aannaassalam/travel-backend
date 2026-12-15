@@ -16,6 +16,7 @@ import {
    DutyFreeShop,
 } from '../../model/dutyFreeModel'
 import { resolveLocalized, toLocalized } from '../../model/shared.schema'
+import { wholeName } from '../../services/similar.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
@@ -89,18 +90,34 @@ export const listProducts = catchAsync(async (req: Request, res: Response) => {
    ])
    const shopById = new Map(shops.map((s) => [String(s._id), s]))
    const categoryById = new Map(allCategories.map((c) => [String(c._id), c]))
-   const shopIds = shops.map((s) => s._id)
+   // The town filter (2026-12-15): the shops of that town only, as the products and the shop choices.
+   const town = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 80) : ''
+   const inTown = (s: { city?: string }) => !town || wholeName(town).test(s.city ?? '')
+   const shopIds = shops.filter(inTown).map((s) => s._id)
 
    const and: Record<string, unknown>[] = []
    let facet: { id: string; name: unknown; count: number }[] | undefined
+   let towns: { city: string; count: number }[] | undefined
    if (category) {
       const inIt = { category: category._id }
       and.push(inIt)
       const perShop = new Map<string, number>()
-      for (const r of await countByShopAndCategory(shopIds, inIt)) {
+      // Every published shop counted, so each town stays offered whichever is chosen.
+      for (const r of await countByShopAndCategory(shops.map((s) => s._id), inIt)) {
          perShop.set(String(r._id.shop), (perShop.get(String(r._id.shop)) ?? 0) + r.n)
       }
+      const perTown = new Map<string, { city: string; count: number }>()
+      for (const s of shops) {
+         const n = perShop.get(String(s._id))
+         const city = s.city?.trim()
+         if (!n || !city) continue
+         const t = perTown.get(city.toLowerCase()) ?? { city, count: 0 }
+         t.count += n
+         perTown.set(city.toLowerCase(), t)
+      }
+      towns = [...perTown.values()].sort((a, b) => a.city.localeCompare(b.city, 'fr'))
       facet = shops
+         .filter(inTown)
          .filter((s) => perShop.get(String(s._id)))
          .map((s) => ({ id: String(s._id), name: toLocalized(s.name), count: perShop.get(String(s._id))! }))
          .sort((a, b) => resolveLocalized(a.name as any).localeCompare(resolveLocalized(b.name as any), 'fr'))
@@ -135,7 +152,7 @@ export const listProducts = catchAsync(async (req: Request, res: Response) => {
          })
       ),
       ...pageInfo(total, paging),
-      ...(category ? { category: presentDutyFreeCategory(category), shops: facet } : {}),
+      ...(category ? { category: presentDutyFreeCategory(category), shops: facet, cities: towns } : {}),
    })
 })
 

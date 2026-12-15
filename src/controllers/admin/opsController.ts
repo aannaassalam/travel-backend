@@ -590,6 +590,8 @@ const settingsFields: FieldMap<any> = {
    companyName: (s) => s.companyName,
    supportEmail: (s) => s.supportEmail,
    supportPhone: (s) => s.supportPhone,
+   /** RCCM, Id. Nat., N° Impôt…, one per line: the top of every contract and invoice. */
+   legalInfo: (s) => s.legalInfo ?? '',
    // Public contact block. `updateSettings` writes whatever this map names, so
    // listing it here is what makes it editable as well as readable.
    offices: (s) =>
@@ -760,6 +762,7 @@ export const updateSettings = catchAsync(async (req: Request, res: Response) => 
 
    // Validated here, because the copy below writes whatever the body carries.
    if (req.body.offices !== undefined) req.body.offices = parseOffices(req.body.offices)
+   if (req.body.legalInfo !== undefined) req.body.legalInfo = officeText(req.body.legalInfo, 'Legal information', 600)
    // An alert goes to this number by SMS: it has to be one Twilio can dial.
    if (req.body.transferAlertPhone !== undefined) {
       req.body.transferAlertPhone = officePhone(req.body.transferAlertPhone, 'Security alert phone')
