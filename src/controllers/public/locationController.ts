@@ -1,6 +1,7 @@
 import { Request, Response } from 'express'
-import { VERTICALS } from '../../constants/domain.constants'
+import { LISTING_STATUS, VERTICALS } from '../../constants/domain.constants'
 import { Location, ServicedRoute } from '../../model/locationModel'
+import { Restaurant } from '../../model/restaurantModel'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
 import { sameName } from '../../utils/sameName'
@@ -37,7 +38,14 @@ const present = (l: any) => ({
 export const listLocations = catchAsync(async (req: Request, res: Response) => {
    const vertical = String(req.query.vertical || '').toUpperCase()
    const filter: Record<string, unknown> = { isActive: true }
-   if (Object.values(VERTICALS).includes(vertical as never)) {
+   if (vertical === VERTICALS.RESTAURANT) {
+      // The admin's place list has no "restaurants" box to tick: the towns
+      // offered are those with a published restaurant (the client, 2026-12-16).
+      const towns = (await Restaurant.distinct('city', { status: LISTING_STATUS.PUBLISHED })).filter(
+         (t): t is string => typeof t === 'string' && Boolean(t.trim())
+      )
+      filter.$or = [{ servesVerticals: vertical }, ...towns.map((t) => ({ name: sameName(t) }))]
+   } else if (Object.values(VERTICALS).includes(vertical as never)) {
       filter.servesVerticals = vertical
    }
    const items = await Location.find(filter).sort({ sortOrder: 1, name: 1 }).limit(500)
