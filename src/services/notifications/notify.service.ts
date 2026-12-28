@@ -249,6 +249,17 @@ export const money = (minor: number, currency = 'CDF') =>
       ? `${String(Math.round(minor)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} FC`
       : `${(minor / 100).toFixed(2)} ${currency}`
 
+/** Where a message quotes the amount of a booking whose price the office has not set yet. */
+const PRICE_LATER = {
+   fr: 'prix sur demande',
+   en: 'price on demand',
+   pt: 'preço sob consulta',
+   es: 'precio a consultar',
+   zh: '价格待定',
+   ar: 'السعر عند الطلب',
+   ru: 'цена по запросу',
+}
+
 /** Dates read by a person, not an ISO string. */
 export const day = (d?: Date | string | null) =>
    d ? new Date(d).toISOString().slice(0, 10) : ''
@@ -333,7 +344,10 @@ export const notifyOrder = async (
          vars: {
             customer_name: [customer.firstName, customer.lastName].filter(Boolean).join(' '),
             order_ref: order.reference,
-            amount: money(order.chargedTotal, order.chargedCurrency),
+            amount:
+               order.priceRequest && !order.priceRequest.setAt
+                  ? PRICE_LATER[customerLocale(order.consent?.locale, customer.locale)]
+                  : money(order.chargedTotal, order.chargedCurrency),
             currency: order.chargedCurrency,
             departure_date: travelWhen(order),
             listing_title: order.items?.[0]?.listingLabel ?? '',

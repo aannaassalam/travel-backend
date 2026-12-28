@@ -2,6 +2,7 @@ import { Request, Response } from 'express'
 import { isValidObjectId } from 'mongoose'
 import { LISTING_STATUS, LOCALES } from '../../constants/domain.constants'
 import { presentVehicleCards, presentVehicleDetail } from '../../dto/public/catalogue.dto'
+import { discountOf, livePromotionClauses } from '../../model/listingModel'
 import { toLocalized } from '../../model/shared.schema'
 import {
    Parking,
@@ -128,6 +129,9 @@ const searchFilter = async (req: Request) => {
       }
    }
 
+   // The promotions page: a price on a running promotion (display only).
+   if (str(q.promo) === 'true') and.push(...livePromotionClauses())
+
    // The search box: make, model, title in any language, stock reference.
    if (str(q.q)) {
       const rx = new RegExp(escapeRx(str(q.q)!), 'i')
@@ -163,6 +167,18 @@ export const searchVehicles = catchAsync(async (req: Request, res: Response) => 
    const paging = pageOf({ ...req.query, limit: str(req.query.limit) ?? '30' })
    const sortKey = str(req.query.sort) ?? 'newest'
    const sort = Object.hasOwn(SORTS, sortKey) ? SORTS[sortKey] : SORTS.newest
+   // On promotion with no order asked: the biggest discount first. Few, so
+   // they are ordered here, and only the page is read whole.
+   if (str(req.query.promo) === 'true' && !str(req.query.sort)) {
+      const all = await SaleVehicle.find(filter).select('sellPrice promoCompareAtPrice promoEndsAt').limit(1000).lean()
+      const ids = all
+         .sort((a: any, b: any) => discountOf(b) - discountOf(a))
+         .slice(paging.skip, paging.skip + paging.limit)
+         .map((v: any) => String(v._id))
+      const page: any[] = await withCardRefs(SaleVehicle.find({ _id: { $in: ids } })).lean()
+      page.sort((a, b) => ids.indexOf(String(a._id)) - ids.indexOf(String(b._id)))
+      return sendResponse(res, 200, 'Vehicles', { items: presentVehicleCards(page), ...pageInfo(all.length, paging) })
+   }
    const [docs, total] = await Promise.all([
       withCardRefs(
          SaleVehicle.find(filter)

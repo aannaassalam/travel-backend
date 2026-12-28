@@ -547,6 +547,8 @@ export const noteApplication = catchAsync(async (req: Request, res: Response, ne
 
 /** `stage=` on the candidate search: the statistics' tiles, counted the same way (getJobStats). */
 export const CANDIDATE_STAGE_FILTERS: Record<string, readonly string[]> = {
+   // Not looked at yet: the dashboard's "candidate applications" (2026-12-28).
+   applied: [STAGE.APPLIED],
    evaluation: IN_EVALUATION_STAGES,
    negotiation: IN_NEGOTIATION_STAGES,
    hired: [STAGE.HIRED],
@@ -554,7 +556,7 @@ export const CANDIDATE_STAGE_FILTERS: Record<string, readonly string[]> = {
 
 /**
  * GET /jobs/candidates — the search. Inactive profiles only with `active=false` (or `active=all`).
- * `stage=evaluation|negotiation|hired`, `blacklisted=true`: the statistics' links.
+ * `stage=applied|evaluation|negotiation|hired`, `blacklisted=true`: the statistics' links.
  */
 export const listCandidates = catchAsync(async (req: Request, res: Response) => {
    const q = req.query

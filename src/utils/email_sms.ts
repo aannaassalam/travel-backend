@@ -7,6 +7,7 @@ interface EmailOptions {
    html: string
    text?: string
    attachments?: nodemailer.SendMailOptions['attachments']
+   headers?: Record<string, string>
 }
 
 /**
@@ -75,6 +76,7 @@ export const sendEmail = async (options: EmailOptions): Promise<void> => {
          html: options.html,
          text: options.text,
          ...(options.attachments && { attachments: options.attachments }),
+         ...(options.headers && { headers: options.headers }),
       })
    } catch (err: any) {
       if (err instanceof AppError) throw err

@@ -84,6 +84,17 @@ export const equipmentLineOf = (order: { items?: any[] }) =>
       | { listingId: Types.ObjectId; quantity: number; listingLabel?: string; startDate?: Date; endDate?: Date; lineTotal?: number }
       | undefined
 
+/**
+ * Who an equipment booking is for, as contracts and invoices name them: the
+ * client typed at checkout, else the account that booked. (On any other
+ * booking the people typed are travellers: the account holder is the client.)
+ */
+export const clientNameOf = (order: { items?: any[]; travellers?: any[] }, customer: any) => {
+   const typed = equipmentLineOf(order) ? order.travellers?.[0] : undefined
+   const name = (p: any) => [p?.firstName, p?.lastName].filter(Boolean).join(' ').trim()
+   return name(typed) || name(customer)
+}
+
 /** The audit trail. A failed write is logged, never thrown: the stock has already moved. */
 export const logMove = (
    equipment: unknown,

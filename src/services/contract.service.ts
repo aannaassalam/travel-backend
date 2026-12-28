@@ -8,7 +8,8 @@ import { Listing } from '../model/listingModel'
 import { Order } from '../model/orderModel'
 import { getSettings } from '../model/settingsModel'
 import AppError from '../utils/appError'
-import { equipmentLineOf } from './equipment.service'
+import { Equipment } from '../model/equipmentModel'
+import { clientNameOf, equipmentLineOf } from './equipment.service'
 import { money, notifyOrder } from './notifications/notify.service'
 import { cleanText } from './visa.service'
 
@@ -153,6 +154,8 @@ export const contractVars = (
       client: { name: string; phone: string }
       /** A car rental's listing: its make, model, deposit and pick-up places. */
       car?: any
+      /** The item's name in this language; the booking's own label (French) without it. */
+      item?: string
    }
 ): Vars => {
    const { lang } = ctx
@@ -173,13 +176,14 @@ export const contractVars = (
       date: longDay(ctx.now ?? new Date(), lang),
       client_name: ctx.client.name,
       client_phone: ctx.client.phone,
-      item: line?.listingLabel ?? '',
+      item: ctx.item || (line?.listingLabel ?? ''),
       quantity: String(qty),
       start: when(start, lang),
       end: when(end, lang),
       duration: hours ? durationText(hours, lang) : '',
       total: money(o.chargedTotal, o.chargedCurrency),
-      deposit: deposit > 0 ? money(deposit) : lang === 'fr' ? 'néant' : 'none',
+      // No deposit is "0 FC": "a security deposit of none is handed to the Seller" was printed.
+      deposit: money(Math.max(deposit, 0)),
       collection_address:
          kind === 'CAR_RENTAL'
             ? (carAttrs.pickupLocations ?? []).filter(Boolean).join(' / ') || ctx.car?.city || ''
@@ -213,53 +217,102 @@ const freshContractNumber = async () => {
 }
 
 /**
- * Renders and stores a contract for a paid booking: in the customer's
- * language when it is French or English, else French. The caller has checked
- * there is no current one (the unique index is the backstop).
+ * A booking's contract in French and, when the wording has it, in English,
+ * from a template: the same numbers, dates and parties, the item by its name
+ * in each language.
  */
-export const generateContract = async (order: any) => {
-   const kind = contractKindOf(order)
-   if (!kind) throw new AppError('This booking takes no contract', 409, 'CONTRACT_NOT_APPLICABLE')
+const renderBodies = async (order: any, kind: ContractKind, template: { body: { fr: string; en?: string } }, number: string, now = new Date()) => {
    const carLine = kind === 'CAR_RENTAL' ? order.items.find((i: any) => i.vertical === VERTICALS.CAR) : null
-   const [customer, settings, template, car] = await Promise.all([
+   const eqLine = equipmentLineOf(order)
+   const [customer, settings, car, equipment] = await Promise.all([
       Customer.findById(order.customer).select('firstName lastName phone locale').lean(),
       getSettings(),
-      templateFor(kind),
       carLine ? Listing.findById(carLine.listingId).select('attributes city').lean() : null,
+      eqLine ? Equipment.findById(eqLine.listingId).select('name').lean() : null,
    ])
-   const wanted = customerLocale(order.consent?.locale, (customer as any)?.locale) === 'en' ? 'en' : 'fr'
-   const lang: 'fr' | 'en' = wanted === 'en' && template.body.en?.trim() ? 'en' : 'fr'
    const office = primaryOffice(settings)
-   const number = await freshContractNumber()
-   const vars = contractVars(order, {
+   const ctx = {
       number,
-      lang,
+      now,
       agency: {
          name: settings.companyName || 'Flexi Agency',
          address: [office?.streetAddress, office?.city].filter(Boolean).join(', '),
       },
       client: {
-         name: [(customer as any)?.firstName, (customer as any)?.lastName].filter(Boolean).join(' '),
+         name: clientNameOf(order, customer),
          phone: (customer as any)?.phone ?? '',
       },
       car,
-   })
+   }
+   const render = (lang: 'fr' | 'en') =>
+      renderContract(
+         template.body[lang]!,
+         contractVars(order, { ...ctx, lang, item: lang === 'en' ? (equipment as any)?.name?.en?.trim() || undefined : undefined })
+      )
+   return { fr: render('fr'), en: template.body.en?.trim() ? render('en') : undefined, customer }
+}
+
+/**
+ * Renders and stores a contract for a paid booking, in both languages; `body`
+ * is the one of the customer's language when it is English, else the French.
+ * The caller has checked there is no current one (the unique index is the backstop).
+ */
+export const generateContract = async (order: any) => {
+   const kind = contractKindOf(order)
+   if (!kind) throw new AppError('This booking takes no contract', 409, 'CONTRACT_NOT_APPLICABLE')
+   const template = await templateFor(kind)
+   const number = await freshContractNumber()
+   const { fr, en, customer } = await renderBodies(order, kind, template, number)
+   const lang: 'fr' | 'en' = customerLocale(order.consent?.locale, (customer as any)?.locale) === 'en' && en ? 'en' : 'fr'
    return Contract.create({
       order: order._id,
       kind,
       number,
       language: lang,
-      body: renderContract(template.body[lang], vars),
+      body: lang === 'en' ? en : fr,
+      bodies: { fr, en },
       templateVersion: template.version,
       status: CONTRACT_STATUS.AWAITING_SIGNATURES,
       isCurrent: true,
    })
 }
 
-/** The contract that counts on an order: the current one, else the newest (voided) one. */
-export const contractOfOrder = async (orderId: unknown) =>
-   (await Contract.findOne({ order: orderId, isCurrent: true })) ??
-   (await Contract.findOne({ order: orderId }).sort({ createdAt: -1 }))
+/**
+ * A contract from before both languages were kept gets the missing one now, as
+ * of the day it was made — only while the wording it was made from is still
+ * the current one: a text that never went with it must not appear beside a
+ * signature. Its own text is never touched. A failure leaves it as it is.
+ */
+const withBothLanguages = async (contract: IContract) => {
+   if (contract.bodies?.fr && contract.bodies?.en) return contract
+   try {
+      const template = await templateFor(contract.kind)
+      const other = contract.language === 'en' ? 'fr' : 'en'
+      if (contract.bodies?.[other] || template.version !== contract.templateVersion || !template.body[other]?.trim()) return contract
+      const order = await Order.findById(contract.order)
+      if (!order) return contract
+      const made = await renderBodies(order, contract.kind, template, contract.number, contract.createdAt)
+      const bodies = { [contract.language]: contract.body, [other]: made[other] }
+      await Contract.updateOne({ _id: contract._id }, { $set: { bodies } })
+      contract.set('bodies', bodies)
+   } catch (err) {
+      console.error(`[contract] ${contract.number}: second language not made:`, (err as Error).message)
+   }
+   return contract
+}
+
+/** The contract that counts on an order: the current one, else the newest (voided) one; in both languages. */
+export const contractOfOrder = async (orderId: unknown) => {
+   const contract =
+      (await Contract.findOne({ order: orderId, isCurrent: true })) ?? (await Contract.findOne({ order: orderId }).sort({ createdAt: -1 }))
+   return contract && withBothLanguages(contract)
+}
+
+/** What a contract is shown in: the languages it has, its own always. */
+export const contractBodies = (c: { language: 'fr' | 'en'; body: string; bodies?: { fr?: string; en?: string } }) => ({
+   fr: c.bodies?.fr || (c.language === 'fr' ? c.body : undefined),
+   en: c.bodies?.en || (c.language === 'en' ? c.body : undefined),
+})
 
 /**
  * Paid: its contract, made now if it has none. Never throws (a payment must
@@ -330,7 +383,7 @@ export const statusAfterSigning = (c: { status: string; client?: unknown; agency
 export const signContract = async (
    contract: IContract,
    side: SignSide,
-   input: { name: unknown; signature: unknown },
+   input: { name: unknown; signature: unknown; language?: unknown },
    who: { via?: 'CUSTOMER' | 'OFFICE'; ip?: string; userAgent?: string; adminEmail?: string }
 ) => {
    const name = cleanText(input.name, 120)
@@ -345,10 +398,12 @@ export const signContract = async (
       )
    }
    const signedAt = new Date()
+   // The version they had on screen, when it is one this contract has.
+   const language = (input.language === 'fr' || input.language === 'en') && contractBodies(contract)[input.language] ? input.language : contract.language
    const block =
       side === 'CLIENT'
-         ? { client: { name, signature, signedAt, ip: who.ip, userAgent: who.userAgent?.slice(0, 300), via: who.via ?? 'CUSTOMER' } }
-         : { agency: { name, signature, signedAt, adminEmail: who.adminEmail } }
+         ? { client: { name, signature, signedAt, ip: who.ip, userAgent: who.userAgent?.slice(0, 300), via: who.via ?? 'CUSTOMER', language } }
+         : { agency: { name, signature, signedAt, adminEmail: who.adminEmail, language } }
    const updated = await Contract.findOneAndUpdate(
       { _id: contract._id, status: contract.status },
       { $set: { status: next.status, ...block } },

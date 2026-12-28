@@ -24,13 +24,18 @@ import { presentEquipmentDetail } from '../dto/public/equipment.dto'
 import AuditLog from '../model/auditLogModel'
 import { Contract, ContractTemplate } from '../model/contractModel'
 import { Customer } from '../model/customerModel.admin'
-import { Equipment, EquipmentStockMove } from '../model/equipmentModel'
+import { Equipment, equipmentCities, equipmentPlaceIn, equipmentPublishBlockers, EquipmentStockMove, isPriceOnDemand } from '../model/equipmentModel'
 import { Invoice, InvoiceCounter } from '../model/invoiceModel'
 import { Listing } from '../model/listingModel'
 import { Order } from '../model/orderModel'
 import { Ride } from '../model/rideModel'
 import * as settingsModel from '../model/settingsModel'
+import { MAX_SHOWN, newsMail } from '../services/announcement.service'
+import { customerOfToken, unsubscribeToken } from '../services/notifications/customerMail.service'
+import { orderStage } from '../services/orders/orderStage'
+import { applyPrice, assertPriced, parsePrice, priceStatusOf } from '../services/orders/priceOnDemand.service'
 import {
+   contractBodies,
    contractKindOf,
    contractVars,
    durationText,
@@ -44,6 +49,7 @@ import {
 import { CONTRACT_TEMPLATE_DEFAULTS } from '../constants/contract.defaults'
 import {
    applyStockAction,
+   clientNameOf,
    commitEquipmentOf,
    equipmentRefusal,
    installEquipmentOf,
@@ -622,6 +628,80 @@ const main = async () => {
             await assert.rejects(issueInvoice(order, {}, 'check'), (e: any) => e.code === 'INVOICE_NOT_APPLICABLE', `invoice for ${vertical}`)
          }
       }
+   })
+
+   console.log('\nRound 16 (2026-12-28)')
+
+   await run('towns: the first place first, any case; an unknown town has no place', () => {
+      const e = { city: 'Kolwezi', pickupAddress: 'A', geo: { lat: 1, lng: 2 }, otherLocations: [{ city: 'Lubumbashi', address: 'B' }, { city: 'Likasi' }] }
+      assert.deepStrictEqual(equipmentCities(e), ['Kolwezi', 'Lubumbashi', 'Likasi'])
+      assert.strictEqual(equipmentPlaceIn(e, ' lubumbashi ')?.address, 'B')
+      assert.strictEqual(equipmentPlaceIn(e, 'KOLWEZI')?.address, 'A')
+      assert.strictEqual(equipmentPlaceIn(e, 'Goma'), undefined)
+      assert.deepStrictEqual(equipmentCities({ city: 'Goma' }), ['Goma'], 'equipment saved before towns')
+   })
+
+   await run('no price: on demand, and it can be published; a price in any rate is a price', () => {
+      assert.ok(isPriceOnDemand({ mode: 'SALE' }) && isPriceOnDemand({ mode: 'SALE', salePrice: { CDF: 0 } }) && isPriceOnDemand({ mode: 'RENTAL' }))
+      assert.ok(!isPriceOnDemand({ mode: 'SALE', salePrice: { CDF: 1 } }) && !isPriceOnDemand({ mode: 'RENTAL', weekSellPrice: { CDF: 5 } }))
+      // A rental's leftover sale price is not its price.
+      assert.ok(isPriceOnDemand({ mode: 'RENTAL', salePrice: { CDF: 9 } }))
+      assert.deepStrictEqual(equipmentPublishBlockers({ name: { fr: 'X' }, category: 'c', city: 'Goma', mode: 'SALE' }), [])
+   })
+
+   await run('a booking without a price: its own first stage, not payable until the office sets it', () => {
+      const o = { status: 'SUBMITTED', paymentStatus: 'UNPAID', paymentMethod: 'CASH' }
+      assert.strictEqual(orderStage({ ...o, priceRequest: {} }), 'PRICE_PENDING')
+      assert.strictEqual(orderStage({ ...o, priceRequest: { setAt: new Date() } }), 'CASH_PENDING')
+      assert.strictEqual(orderStage({ ...o, status: 'CANCELLED', priceRequest: {} }), 'CANCELLED')
+      assert.deepStrictEqual([priceStatusOf({}), priceStatusOf({ priceRequest: {} }), priceStatusOf({ priceRequest: { setAt: new Date() } })], [undefined, 'PENDING', 'SET'])
+      assert.throws(() => assertPriced({ priceRequest: {} }), (e: any) => e.code === 'PRICE_PENDING')
+      assertPriced({})
+      const code = (raw: any) => { try { parsePrice(raw) } catch (e: any) { return e.code } }
+      assert.deepStrictEqual([code({}), code({ unitPrice: 0 }), code({ unitPrice: 1.5 }), code({ unitPrice: 5, processingFee: -1 })], ['PRICE_REQUIRED', 'PRICE_REQUIRED', 'INVALID_PRICE', 'INVALID_PRICE'])
+      assert.deepStrictEqual(parsePrice({ unitPrice: '5000' }), { unitPrice: 5000, unitCost: 0, installationFee: 0, processingFee: 0, note: undefined })
+   })
+
+   await run('a paid, closed or ordinary booking takes no price', async () => {
+      const line = { vertical: 'EQUIPMENT', listingId: new Types.ObjectId(), quantity: 1 }
+      const o = (over: any) => ({ status: 'SUBMITTED', paymentStatus: 'UNPAID', items: [line], equipment: { mode: 'SALE' }, priceRequest: {}, ...over })
+      const price = parsePrice({ unitPrice: 5 })
+      for (const [over, code] of [[{ priceRequest: undefined }, 'PRICE_NOT_REQUESTED'], [{ status: 'CANCELLED' }, 'ORDER_CLOSED'], [{ paymentStatus: 'PAID' }, 'ORDER_PAID'], [{ paymentStatus: 'PENDING' }, 'ORDER_PAID']] as [any, string][]) {
+         await assert.rejects(applyPrice(o(over), price, 'check'), (e: any) => e.code === code, code)
+      }
+   })
+
+   await run('a contract names the client typed at checkout for equipment, the account holder otherwise', () => {
+      const account = { firstName: 'Jean', lastName: 'Mukendi' }
+      const travellers = [{ firstName: 'Paul', lastName: 'Kabila' }]
+      assert.strictEqual(clientNameOf({ items: [{ vertical: 'EQUIPMENT' }], travellers }, account), 'Paul Kabila')
+      assert.strictEqual(clientNameOf({ items: [{ vertical: 'EQUIPMENT' }], travellers: [] }, account), 'Jean Mukendi')
+      assert.strictEqual(clientNameOf({ items: [{ vertical: 'CAR' }], travellers }, account), 'Jean Mukendi')
+   })
+
+   await run('a contract is shown in the languages it has, its own always', () => {
+      assert.deepStrictEqual(contractBodies({ language: 'fr', body: 'F' }), { fr: 'F', en: undefined })
+      assert.deepStrictEqual(contractBodies({ language: 'en', body: 'E' }), { fr: undefined, en: 'E' })
+      assert.deepStrictEqual(contractBodies({ language: 'fr', body: 'F', bodies: { fr: 'F', en: 'E' } }), { fr: 'F', en: 'E' })
+   })
+
+   await run("the news e-mail: one language, everything typed is text, the customer's own stop link; the link's token cannot be forged", () => {
+      process.env.JWT_SECRET ||= 'check'
+      const items = [
+         { kind: 'JOB' as const, label: { fr: 'Soudeur <i>', en: 'Welder <i>' }, city: 'Kolwezi', path: '/jobs/J1' },
+         ...Array.from({ length: MAX_SHOWN + 2 }, (_, n) => ({ kind: 'HOTEL' as const, label: { fr: `Hôtel ${n}` }, path: `/hotels/hotel/h${n}` })),
+      ]
+      const id = new Types.ObjectId()
+      const token = unsubscribeToken(id)
+      const mail = newsMail(items, 'en', 'Ann & Co', token, 'https://site.test')
+      assert.strictEqual(mail.subject, `${items.length} new items on Flexi Agency`)
+      assert.ok(mail.html.includes('Welder &lt;i&gt;') && !mail.html.includes('Welder <i>') && mail.html.includes('Ann &amp; Co'), 'unescaped text')
+      assert.ok(mail.html.includes(`https://site.test/unsubscribe?token=${token}`) && mail.text.includes('https://site.test/jobs/J1'))
+      assert.ok(mail.text.includes('And 3 more new items'), mail.text)
+      assert.strictEqual(newsMail([items[0]], 'fr', '', token, 'https://site.test').subject, 'Nouveau sur Flexi Agency : Soudeur <i>')
+      assert.strictEqual(customerOfToken(token), String(id))
+      assert.strictEqual(customerOfToken(`${new Types.ObjectId()}.${token.split('.')[1]}`), null, "another customer's id")
+      for (const bad of ['', 'x', `${id}`, `${id}.`, `${id}.zz`]) assert.strictEqual(customerOfToken(bad), null, bad)
    })
 
    console.log(failures ? `\n${failures} check(s) FAILED\n` : '\nAll equipment checks passed\n')

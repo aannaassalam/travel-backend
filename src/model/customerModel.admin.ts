@@ -37,6 +37,8 @@ export interface ICustomer extends Document {
    /** §BUG-016: sessions issued before this are refused — set on logout. */
    tokensValidFrom?: Date
    deletedAt?: Date
+   /** They stopped the e-mails about new items (announcement.service). Absent: they get them, when they gave an address. */
+   newsUnsubscribedAt?: Date | null
    /** §8: unpaid cash orders that never got collected. */
    noShowCount: number
    internalNotes: string
@@ -81,6 +83,7 @@ const customerSchema = new Schema<ICustomer>(
       tokensValidFrom: Date,
       /** §12.4: set when the customer deletes their own account. */
       deletedAt: Date,
+      newsUnsubscribedAt: Date,
       noShowCount: { type: Number, default: 0 },
       internalNotes: { type: String, default: '' },
    },

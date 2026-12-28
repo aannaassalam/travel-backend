@@ -1,6 +1,7 @@
 import { ICustomer } from '../../model/customerModel.admin'
 import { IOrder } from '../../model/orderModel'
 import { orderStage } from '../../services/orders/orderStage'
+import { priceStatusOf } from '../../services/orders/priceOnDemand.service'
 import { lineCost } from '../../utils/orderMath'
 import {
    FieldMap,
@@ -62,6 +63,8 @@ const orderListFields: FieldMap<IOrder> = {
    paymentMethod: (o) => o.paymentMethod,
    // What was booked (hotel room, flight, meal…), each kind once, in line order.
    verticals: (o) => [...new Set((o.items ?? []).map((i) => i.vertical))],
+   /** Equipment booked without a price: PENDING until the office sets it, then SET. Absent on any other booking. */
+   priceStatus: (o) => priceStatusOf(o as any),
    cashDeadline: (o) => o.cashDeadline,
    travelDate: (o) => o.travelDate,
    customer: (o: any) =>
@@ -180,6 +183,20 @@ const orderDetailFields = (suppliers?: Map<string, SupplierContact>): FieldMap<I
       const x = (o as any).installation
       return x?.address
          ? { address: x.address, city: x.city, preferredDate: x.preferredDate, notes: x.notes }
+         : undefined
+   },
+   /** The price asked for: when, when and by whom it was set, and the equipment's own fees to suggest (francs). */
+   priceRequest: (o) => {
+      const x = (o as any).priceRequest
+      return x
+         ? {
+              requestedAt: x.requestedAt,
+              setAt: x.setAt ?? undefined,
+              setBy: x.setBy || undefined,
+              note: x.note || undefined,
+              suggestedInstallationFee: x.suggestedInstallationFee ?? 0,
+              suggestedProcessingFee: x.suggestedProcessingFee ?? 0,
+           }
          : undefined
    },
    /** An equipment order: RENTAL or SALE, where its units stand (BOOKED, RENTED, RETURNED, SOLD, RELEASED), the agreed rates and deposit (francs). */

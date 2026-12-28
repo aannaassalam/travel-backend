@@ -187,6 +187,8 @@ export const NOTIFICATION_EVENTS = {
    /** Equipment and car rentals (2026-12-04), push only: the contract is ready to sign; the office moved a reported problem. */
    CONTRACT_READY: 'CONTRACT_READY',
    EQUIPMENT_ISSUE_UPDATE: 'EQUIPMENT_ISSUE_UPDATE',
+   /** Equipment booked without a price (2026-12-28), push only (an e-mail goes too, see customerMail.service): the office set it. */
+   PRICE_SET: 'PRICE_SET',
 } as const
 
 /** §11: a documented variable list, validated on save. */

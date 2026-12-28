@@ -26,6 +26,7 @@ import { cancelRideOfOrder } from './transfers/rideLifecycle'
 import { rideDriven } from './transfers/rideLookup'
 import { releaseVehiclesOf } from './vehicleSale.service'
 import { releaseEquipmentOf } from './equipment.service'
+import { announceNewItems } from './announcement.service'
 import { purgeVisaDocuments } from './visa.service'
 
 /** How long before a cash deadline the customer gets chased. */
@@ -145,7 +146,8 @@ export const releaseExpiredCashHolds = async () => {
 
       // §8: only a cash no-show is the customer's fault. An abandoned online
       // basket is not, and must not count against them.
-      if (wasCash) {
+      // Nor is declining a price the office set after the booking.
+      if (wasCash && !order.priceRequest) {
          await Customer.updateOne({ _id: order.customer }, { $inc: { noShowCount: 1 } })
       }
    }
@@ -589,6 +591,15 @@ export const startScheduledJobs = () => {
          await expireStaleListings()
       } catch (e: any) {
          console.error('Scheduled job (expiry) failed:', e.message)
+      }
+   })
+
+   // E-mails about new items, on their own: a long sending must hold up nothing above.
+   cron.schedule('*/10 * * * *', async () => {
+      try {
+         await announceNewItems()
+      } catch (e: any) {
+         console.error('Scheduled job (new-item e-mails) failed:', e.message)
       }
    })
 

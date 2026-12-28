@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response } from 'express'
+import { isValidObjectId } from 'mongoose'
 
 import { AUDIT_ACTIONS, PANEL_WORDS } from '../../constants/admin.constants'
 import {
@@ -13,7 +14,9 @@ import { Customer } from '../../model/customerModel.admin'
 import { Hotel, RatePlan } from '../../model/hotelModel'
 import { Listing } from '../../model/listingModel'
 import { NOTIFICATION_EVENTS } from '../../model/enquiryModel'
-import { notifyOrder } from '../../services/notifications/notify.service'
+import { money, notifyOrder } from '../../services/notifications/notify.service'
+import { tellPriceSet } from '../../services/notifications/customerMail.service'
+import { applyPrice, assertPriced, parsePrice } from '../../services/orders/priceOnDemand.service'
 import {
    commitOrderStock,
    releaseListing,
@@ -26,6 +29,8 @@ import {
    orderStage,
    pendingCompletionFilter,
    pendingDocumentFilter,
+   pendingPriceFilter,
+   PRICED,
 } from '../../services/orders/orderStage'
 import { byWords, customerNameSort, paginate, sortBy } from '../../services/adminCrud.service'
 import { forReader } from '../../middleware/adminAuth'
@@ -64,7 +69,10 @@ const searchRx = (value: string) =>
  * cash only it repeated "Pending document".
  */
 const QUEUE_FILTERS: Record<string, () => Record<string, any>> = {
+   // Equipment booked without a price: the office's first move (2026-12-28).
+   'price-pending': pendingPriceFilter,
    'cash-pending': () => ({
+      ...PRICED,
       paymentMethod: 'CASH',
       paymentStatus: { $in: [PAYMENT_STATUS.UNPAID, PAYMENT_STATUS.PENDING] },
       status: { $ne: ORDER_STATUS.CANCELLED },
@@ -604,6 +612,7 @@ export const markCashReceived = catchAsync(
             new AppError(cash ? 'Order is not awaiting cash payment' : 'Order is not awaiting payment', 409)
          )
       }
+      assertPriced(order)
       if (!cash && !String(req.body?.reason ?? '').trim()) {
          return next(
             new AppError('Give the MaxiCash payment reference as the reason', 400, 'REASON_REQUIRED')
@@ -659,6 +668,34 @@ export const markCashReceived = catchAsync(
       })
    }
 )
+
+/**
+ * POST /orders/:id/price `{ unitPrice, unitCost?, installationFee?, processingFee?, note? }`
+ * — the price of equipment booked without one, in francs, per unit but the
+ * fee. May be corrected until the booking is paid. The customer is told by
+ * push, and by e-mail when an address is known; never texted.
+ */
+export const setPrice = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+   const order = isValidObjectId(req.params.id) ? await Order.findById(req.params.id) : null
+   if (!order) return next(new AppError('Order not found', 404))
+   const before = order.toObject()
+   const again = Boolean(order.priceRequest?.setAt)
+   await applyPrice(order, parsePrice(req.body), (req as any).admin?.email ?? 'office')
+   addTimeline(order, req, 'PRICE_SET', `${money(order.chargedTotal, order.chargedCurrency)}${again ? ' (corrected)' : ''}`, order.priceRequest.note)
+   await order.save()
+   void tellPriceSet(order._id)
+   await recordAudit(req, {
+      action: AUDIT_ACTIONS.UPDATE,
+      entityType: 'Order',
+      entityId: order._id.toString(),
+      before,
+      after: order.toObject(),
+      reason: order.priceRequest.note,
+   })
+   // With the customer: the panel offers to write to them with the price.
+   await order.populate('customer')
+   return sendResponse(res, 200, 'Price set', { order: orderFor(req, order) })
+})
 
 /**
  * "Confirm document submission": the tickets, vouchers or vehicle papers

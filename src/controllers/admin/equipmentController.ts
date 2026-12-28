@@ -154,6 +154,19 @@ const categoryRef = async (raw: unknown) => {
    return id
 }
 
+/** The other towns, each once and not the first place's; the whole list is sent and replaced. */
+const locationsIn = (raw: unknown, firstCity: string) => {
+   if (!Array.isArray(raw) || raw.length > 30) throw new AppError('Places: a list of 30 at most', 400)
+   const seen = new Set([firstCity.trim().toLowerCase()])
+   return raw.map((l: any) => {
+      const city = text(l?.city, 'Town', 80, true)
+      if (seen.has(city.toLowerCase())) throw new AppError(`${city} is in the list twice`, 400, 'DUPLICATE_CITY')
+      seen.add(city.toLowerCase())
+      const geo = l?.geo ? parseGeo(l.geo) : undefined
+      return { city, address: text(l?.address, 'Collection address', 300), ...(geo ? { geo } : {}) }
+   })
+}
+
 const PROMO_SLOTS = [...EQUIPMENT_RATES.map((r) => ({ promo: r.promo, sell: r.sell, label: r.label })), SALE_PROMO]
 
 /** What a body may set; slug, status, counters (but `totalUnits` on create) and createdBy never. Only what it carries is checked. */
@@ -191,6 +204,11 @@ const equipmentInput = async (raw: any, creating: boolean, current?: IEquipment 
    if (raw.city !== undefined) body.city = text(raw.city, 'Town', 80)
    if (raw.pickupAddress !== undefined) body.pickupAddress = text(raw.pickupAddress, 'Collection address', 300)
    if (raw.geo !== undefined) body.geo = parseGeo(raw.geo)
+   // Checked against the first town too when only that one changes.
+   if (raw.otherLocations !== undefined || (body.city !== undefined && current?.otherLocations?.length)) {
+      const places = locationsIn(raw.otherLocations ?? current?.toObject?.().otherLocations ?? [], body.city ?? current?.city ?? '')
+      if (raw.otherLocations !== undefined) body.otherLocations = places
+   }
    // Old prices (display only) and their one end day, checked against the prices as this save leaves them.
    applyPromotion(raw, body, current?.toObject?.() ?? null, PROMO_SLOTS)
    return body
@@ -203,9 +221,9 @@ export const listEquipment = catchAsync(async (req: Request, res: Response) => {
    const filter: Record<string, any> = listStatusFilter(req.query.status)
    if (category && isValidObjectId(category)) filter.category = String(category)
    if (mode && (EQUIPMENT_MODES as readonly string[]).includes(String(mode))) filter.mode = String(mode)
-   if (city) filter.city = String(city)
+   if (city) filter.$and = [{ $or: [{ city: String(city) }, { 'otherLocations.city': String(city) }] }]
    const rx = searchRx(req.query.q)
-   if (rx) filter.$or = [...LOCALES.map((l) => ({ [`name.${l}`]: rx })), { slug: rx }, { city: rx }]
+   if (rx) filter.$or = [...LOCALES.map((l) => ({ [`name.${l}`]: rx })), { slug: rx }, { city: rx }, { 'otherLocations.city': rx }]
    const { items, ...paging } = await paginate<IEquipment>(Equipment, filter, req, {
       ...sortBy(req.query.sort, { name: 'name.fr', city: 'city', mode: 'mode', status: 'status', updated: 'updatedAt' }),
       populate: 'category owner',

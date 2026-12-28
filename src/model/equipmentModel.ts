@@ -38,6 +38,25 @@ export const equipmentRates = (e: any) =>
       (r) => r.sell > 0
    )
 
+/**
+ * No price typed: the website shows "Price on demand" (the client,
+ * 2026-12-28), the customer books without one, and the office sets it on the
+ * booking once it has evaluated the work.
+ */
+export const isPriceOnDemand = (e: any) => (e?.mode === 'SALE' ? !(baseAmount(e.salePrice) > 0) : !equipmentRates(e).length)
+
+/** Every town it is offered in, the first place's first. */
+export const equipmentCities = (e: any): string[] =>
+   [e?.city, ...(e?.otherLocations ?? []).map((l: any) => l?.city)].filter((c): c is string => typeof c === 'string' && Boolean(c.trim()))
+
+/** Where it is collected in a town (its address and pin), or undefined when it is not offered there. Any case. */
+export const equipmentPlaceIn = (e: any, city: string) => {
+   const wanted = city.trim().toLowerCase()
+   return [{ city: e.city, address: e.pickupAddress, geo: e.geo }, ...(e.otherLocations ?? [])].find(
+      (l: any) => typeof l?.city === 'string' && l.city.trim().toLowerCase() === wanted
+   ) as { city: string; address?: string; geo?: { lat: number; lng: number } } | undefined
+}
+
 export const STOCK_COUNTERS = ['totalUnits', 'bookedUnits', 'rentedUnits', 'maintenanceUnits', 'soldUnits'] as const
 
 export const availableOf = (e: Partial<Record<(typeof STOCK_COUNTERS)[number], number>>) =>
@@ -128,6 +147,12 @@ export interface IEquipment extends Document {
    /** Office only until a booking is paid. */
    pickupAddress: string
    geo?: { lat: number; lng: number }
+   /**
+    * The other towns it is offered in, at the same price and from the same
+    * stock (the client, 2026-12-28: "avoid creating the same equipment for the
+    * second or third city"). `city`, `pickupAddress` and `geo` are the first.
+    */
+   otherLocations: { city: string; address: string; geo?: { lat: number; lng: number } }[]
    status: ListingStatus
    createdBy?: Types.ObjectId
    createdAt: Date
@@ -179,6 +204,17 @@ const equipmentSchema = new Schema<IEquipment>(
       city: { type: String, default: '', trim: true, index: true },
       pickupAddress: { type: String, default: '', trim: true, maxlength: 300 },
       geo: { lat: Number, lng: Number },
+      otherLocations: {
+         type: [
+            {
+               _id: false,
+               city: { type: String, required: true, trim: true, maxlength: 80 },
+               address: { type: String, default: '', trim: true, maxlength: 300 },
+               geo: { type: { _id: false, lat: Number, lng: Number }, default: undefined },
+            },
+         ],
+         default: [],
+      },
       status: { type: String, enum: Object.values(LISTING_STATUS), default: LISTING_STATUS.INACTIVE, index: true },
       createdBy: { type: Schema.Types.ObjectId, ref: 'AdminUser' },
    },
@@ -186,18 +222,14 @@ const equipmentSchema = new Schema<IEquipment>(
 )
 
 equipmentSchema.index({ status: 1, mode: 1, category: 1 })
+equipmentSchema.index({ 'otherLocations.city': 1 })
 
-/** What stops it going on the website, said to the office. */
+/** What stops it going on the website, said to the office. A missing price does not: it is then on demand. */
 export const equipmentPublishBlockers = (e: any): string[] => {
    const b: string[] = []
    if (!e.name?.fr) b.push('French name is required')
    if (!e.category) b.push('Category is required')
    if (!e.city) b.push('Town is required')
-   if (e.mode === 'SALE') {
-      if (!(baseAmount(e.salePrice) > 0)) b.push('A sale price in francs is required')
-   } else if (!equipmentRates(e).length) {
-      b.push('At least one rental rate (hour, day, week or month) is required')
-   }
    return b
 }
 

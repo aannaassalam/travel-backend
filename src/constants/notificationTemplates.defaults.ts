@@ -32,6 +32,19 @@ export const NOTIFICATION_TEMPLATE_DEFAULTS: { event: string; body: Localized }[
       },
    },
    {
+      // Equipment booked without a price (2026-12-28), to the app only.
+      event: NOTIFICATION_EVENTS.PRICE_SET,
+      body: {
+         fr: 'Le prix de votre demande {{order_ref}} est prêt : {{amount}}, à régler avant le {{deadline}}. {{order_link}}',
+         en: 'The price for your request {{order_ref}} is ready: {{amount}}, to be paid by {{deadline}}. {{order_link}}',
+         pt: 'O preço do seu pedido {{order_ref}} está pronto: {{amount}}, a pagar até {{deadline}}. {{order_link}}',
+         es: 'El precio de su solicitud {{order_ref}} está listo: {{amount}}, a pagar antes del {{deadline}}. {{order_link}}',
+         zh: '您的申请 {{order_ref}} 已有报价：{{amount}}，请于 {{deadline}} 前付款。{{order_link}}',
+         ar: 'سعر طلبك {{order_ref}} جاهز: {{amount}}، يُدفع قبل {{deadline}}. {{order_link}}',
+         ru: 'Цена по вашему запросу {{order_ref}} готова: {{amount}}, оплатить до {{deadline}}. {{order_link}}',
+      },
+   },
+   {
       event: NOTIFICATION_EVENTS.CASH_DEADLINE_REMINDER,
       body: {
          fr: 'Rappel : le paiement en espèces de {{order_ref}} ({{amount}}) est attendu avant le {{deadline}}. {{order_link}}',

@@ -13,6 +13,7 @@ import {
  * Derived from the three status fields, so nothing new is stored.
  */
 export const ORDER_STAGES = [
+   'PRICE_PENDING',
    'CASH_PENDING',
    'PAYMENT_PENDING',
    'CASH_PAID_PENDING_DOCUMENT',
@@ -31,6 +32,7 @@ interface StagedOrder {
    fulfilmentStatus?: string
    delivery?: unknown
    items?: { vertical?: string }[]
+   priceRequest?: { setAt?: Date | null } | null
 }
 
 /** Tickets, vouchers or vehicle papers to hand over: not a delivery, not a ride. */
@@ -44,6 +46,8 @@ export const documentsDelivered = (o: StagedOrder) =>
 export const orderStage = (o: StagedOrder): OrderStage => {
    if (o.status === ORDER_STATUS.CANCELLED) return 'CANCELLED'
    if (o.status === ORDER_STATUS.COMPLETED) return 'COMPLETED'
+   // Equipment booked without a price: nothing else can happen before it is set.
+   if (o.priceRequest && !o.priceRequest.setAt) return 'PRICE_PENDING'
    const cash = o.paymentMethod === 'CASH'
    if (o.paymentStatus !== PAYMENT_STATUS.PAID) return cash ? 'CASH_PENDING' : 'PAYMENT_PENDING'
    if (!needsDocuments(o)) return 'PAID_PENDING_COMPLETION'
@@ -56,6 +60,14 @@ const OPEN_PAID = {
    status: { $nin: [ORDER_STATUS.CANCELLED, ORDER_STATUS.COMPLETED] },
    paymentStatus: PAYMENT_STATUS.PAID,
 }
+/** Every booking but those still waiting for the office's price. */
+export const PRICED = { $nor: [{ 'priceRequest.requestedAt': { $exists: true }, 'priceRequest.setAt': null }] }
+/** Booked without a price, which the office has to set. */
+export const pendingPriceFilter = () => ({
+   'priceRequest.requestedAt': { $exists: true },
+   'priceRequest.setAt': null,
+   status: { $nin: [ORDER_STATUS.CANCELLED, ORDER_STATUS.COMPLETED] },
+})
 // (as documentsDelivered: anything else, a missing value included, is "not yet")
 const ISSUED = [FULFILMENT_STATUS.DOCUMENTS_ISSUED, FULFILMENT_STATUS.DELIVERED]
 

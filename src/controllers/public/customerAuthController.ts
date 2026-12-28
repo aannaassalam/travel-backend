@@ -9,6 +9,7 @@ import { PhoneVerification } from '../../model/phoneVerificationModel'
 import { Review } from '../../model/reviewModel'
 import { ridesOfOrders } from '../../services/transfers/rideLookup'
 import { removeCustomerRecruitment } from '../../services/jobAccount.service'
+import { customerOfToken } from '../../services/notifications/customerMail.service'
 import {
    CUSTOMER_SESSION_MS,
    MIN_PASSWORD_LENGTH,
@@ -281,6 +282,7 @@ export const verifyOtp = catchAsync(
             phone: fresh?.phone,
             email: fresh?.email,
             hasAccount: true,
+            newsEmails: !fresh?.newsUnsubscribedAt,
          },
       })
    }
@@ -338,6 +340,7 @@ export const login = catchAsync(
             phone: customer!.phone,
             email: customer!.email,
             hasAccount: true,
+            newsEmails: !customer!.newsUnsubscribedAt,
          },
       })
    }
@@ -419,6 +422,7 @@ export const resetPassword = catchAsync(
             phone: customer.phone,
             email: customer.email,
             hasAccount: true,
+            newsEmails: !customer.newsUnsubscribedAt,
          },
       })
    }
@@ -437,6 +441,7 @@ export const me = catchAsync(async (req: Request, res: Response) => {
          phone: c.phone,
          email: c.email,
          hasAccount: c.hasAccount,
+         newsEmails: !c.newsUnsubscribedAt,
       },
    })
 })
@@ -468,6 +473,10 @@ export const updateMe = catchAsync(
          }
          patch.email = v
       }
+      // The e-mails about new items (2026-12-28).
+      if (typeof req.body?.newsEmails === 'boolean') {
+         patch.newsUnsubscribedAt = req.body.newsEmails ? null : new Date()
+      }
       // Sent by the site and the app on a language switch.
       Object.assign(patch, localeOf(req))
 
@@ -480,10 +489,33 @@ export const updateMe = catchAsync(
             phone: fresh?.phone,
             email: fresh?.email,
             hasAccount: fresh?.hasAccount,
+            newsEmails: !fresh?.newsUnsubscribedAt,
          },
       })
    }
 )
+
+/** "p•••••@gmail.com": enough to know one's own address. */
+const maskEmail = (email?: string) => (email ? email.replace(/^(.)[^@]*/, '$1•••••') : undefined)
+
+/**
+ * GET and POST /unsubscribe/:token — the link under every e-mail about new
+ * items. No sign-in: the token opens this one setting of one customer. POST
+ * with no body stops them (a mail reader's one-tap button sends none we know);
+ * `{ subscribed: true }` starts them again.
+ */
+export const newsSubscription = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+   const id = customerOfToken(req.params.token)
+   const customer = id ? await Customer.findOne({ _id: id, deletedAt: null }) : null
+   if (!customer) return next(new AppError('This link is not valid', 404, 'INVALID_LINK'))
+   let subscribed = !customer.newsUnsubscribedAt
+   if (req.method === 'POST') {
+      subscribed = req.body?.subscribed === true
+      await Customer.updateOne({ _id: customer._id }, { $set: { newsUnsubscribedAt: subscribed ? null : new Date() } })
+   }
+   res.set('Cache-Control', 'private, no-store')
+   return sendResponse(res, 200, 'OK', { email: maskEmail(customer.email), subscribed })
+})
 
 /**
  * DELETE /auth/me — §12.4 (Apple 5.1.1(v)) in-app account deletion.

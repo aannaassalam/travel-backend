@@ -293,7 +293,7 @@ export const createOrder = catchAsync(
       if (paymentMethod && paymentMethod !== PAYMENT_METHOD.CASH && !onlineOffered) {
          return next(new AppError('Only cash payment is available.', 400, 'CASH_ONLY'))
       }
-      const method =
+      let method: string =
          paymentMethod === PAYMENT_METHOD.ONLINE ? PAYMENT_METHOD.ONLINE : PAYMENT_METHOD.CASH
       /**
        * Refused before anything is priced or held: MaxiCash takes dollars, and
@@ -404,7 +404,11 @@ export const createOrder = catchAsync(
          return next(new AppError('One of these items is no longer available', 409, 'ITEM_UNAVAILABLE'))
       }
 
-      if (priced.some((p) => p.lineTotal <= 0)) {
+      // Equipment with no price is booked at 0; the office sets it afterwards,
+      // and it is then paid at the office or by mobile money (2026-12-28).
+      const onDemand = priced.find((p) => p.onDemand)?.onDemand
+      if (onDemand) method = PAYMENT_METHOD.CASH
+      if (priced.some((p) => p.lineTotal <= 0 && !p.onDemand)) {
          return next(new AppError('One of these items is not priced for sale', 409))
       }
 
@@ -545,6 +549,8 @@ export const createOrder = catchAsync(
          } catch (err) {
             return next(err)
          }
+         // The town chosen among the equipment's own, not one typed beside it.
+         if (equipmentLine.equipment.city) installation.city = equipmentLine.equipment.city
          const installLine = priceInstallation(equipmentLine)
          if (installLine) priced.push(installLine)
       }
@@ -622,7 +628,8 @@ export const createOrder = catchAsync(
             firstName: String(contact.firstName).trim().slice(0, 80),
             lastName: String(contact.lastName).trim().slice(0, 80),
          }
-         if (contact.email) onInsert.email = String(contact.email).toLowerCase()
+         const typedEmail = contact.email ? String(contact.email).trim().toLowerCase() : undefined
+         if (typedEmail) onInsert.email = typedEmail
 
          /**
           * A guest checkout files a CONTACT, never an account.
@@ -660,6 +667,11 @@ export const createOrder = catchAsync(
                409,
                'ACCOUNT_EXISTS'
             )
+         }
+         // An e-mail typed now fills a record that has none (never replaces one):
+         // the news of new items goes to customers who gave their address (2026-12-28).
+         if (typedEmail && !customer.email) {
+            await Customer.updateOne({ _id: customer._id, email: { $in: [null, ''] } }, { $set: { email: typedEmail } })
          }
 
          // Each item's processing fee once, whatever the quantity; not an item of the order.
@@ -753,9 +765,12 @@ export const createOrder = catchAsync(
             paymentMethod: method,
             channel: 'WEB',
             // (a ride's cash deadline waits a day past the pick-up: the fare goes to the driver)
-            cashDeadline: isCash
-               ? cashDeadlineFor(priced, settings.holdTtlCashHours)
-               : new Date(Date.now() + settings.holdTtlOnlineMinutes * 60_000),
+            // (none while a price is awaited: it starts when the office sets it)
+            cashDeadline: onDemand
+               ? undefined
+               : isCash
+                 ? cashDeadlineFor(priced, settings.holdTtlCashHours)
+                 : new Date(Date.now() + settings.holdTtlOnlineMinutes * 60_000),
             consent: {
                policyVersionId: policy._id,
                policyVersionLabel: policy.label,
@@ -795,10 +810,19 @@ export const createOrder = catchAsync(
                     deposit: equipmentLine.equipment.deposit,
                  }
                : undefined,
+            priceRequest: onDemand
+               ? {
+                    requestedAt: new Date(),
+                    email: typedEmail,
+                    suggestedInstallationFee: onDemand.installationFee,
+                    suggestedProcessingFee: onDemand.processingFee,
+                 }
+               : undefined,
             ...(international ? { visaConfirmedAt: new Date() } : {}),
             travelDate: priced.find((p) => p.startDate)?.startDate,
             timeline: [
                { event: 'ORDER_CREATED', detail: `channel=WEB method=${method}` },
+               ...(onDemand ? [{ event: 'PRICE_REQUESTED', detail: 'No price on this equipment: the office sets it' }] : []),
                ...(international ? [{ event: 'VISA_CONFIRMED', detail: 'The customer confirmed every traveller holds a visa or needs none' }] : []),
             ],
          })

@@ -11,15 +11,16 @@ import {
    presentPublicIssue,
 } from '../../dto/public/equipment.dto'
 import { EquipmentIssue } from '../../model/equipmentIssueModel'
-import { Equipment, EQUIPMENT_RATES, EquipmentCategory, SALE_PROMO } from '../../model/equipmentModel'
-import { notEndedClause, runningClause } from '../../model/listingModel'
+import { Equipment, EQUIPMENT_RATES, EquipmentCategory } from '../../model/equipmentModel'
 import { Invoice } from '../../model/invoiceModel'
 import { Order } from '../../model/orderModel'
 import { contractOfOrder, signContract, withIssuer } from '../../services/contract.service'
 import { canReportIssue, equipmentLineOf } from '../../services/equipment.service'
 import { emailOffice } from '../../services/notifications/officeMail.service'
 import { cleanText, removeStored, signedVisaLink, sniffAll, storeVisaFiles } from '../../services/visa.service'
+import { equipmentOnPromotion } from '../../services/homePromotions.service'
 import { nearFirst } from '../../services/similar.service'
+import { uniqueNames } from '../../services/vehicleSale.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
@@ -53,17 +54,6 @@ export const listCategories = catchAsync(async (_req: Request, res: Response) =>
    return sendResponse(res, 200, 'Equipment categories', { items: presentEquipmentCategories(items) })
 })
 
-/** A running promotion on what the item is offered at: any rate of a rental, the price of a sale. */
-const onPromotion = (now = Date.now()) => [
-   {
-      $or: [
-         { mode: 'RENTAL', $or: EQUIPMENT_RATES.map((r) => runningClause(r)) },
-         { mode: 'SALE', ...runningClause(SALE_PROMO) },
-      ],
-   },
-   notEndedClause(now),
-]
-
 /** The card's "from" price in francs: a sale's price, a rental's cheapest offered rate (the website's `fromPrice`). */
 const FROM_PRICE = {
    $cond: [
@@ -95,11 +85,17 @@ export const listEquipment = catchAsync(async (req: Request, res: Response) => {
       filter.category = new Types.ObjectId(category)
    }
    const city = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 80) : ''
-   if (city) filter.city = new RegExp(`^\\s*${escapeRx(city)}\\s*$`, 'i')
+   const and: Record<string, any>[] = []
+   if (city) {
+      // Any of its towns, not only the first (2026-12-28).
+      const rx = new RegExp(`^\\s*${escapeRx(city)}\\s*$`, 'i')
+      and.push({ $or: [{ city: rx }, { 'otherLocations.city': rx }] })
+   }
    if (MODES.includes(String(req.query.mode))) filter.mode = String(req.query.mode)
    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : ''
    if (q) filter.$or = LOCALES.map((l) => ({ [`name.${l}`]: new RegExp(escapeRx(q), 'i') }))
-   if (req.query.promo === 'true') filter.$and = onPromotion()
+   if (req.query.promo === 'true') and.push(...equipmentOnPromotion())
+   if (and.length) filter.$and = and
    const sort = SORTS.includes(String(req.query.sort)) ? String(req.query.sort) : 'recommended'
    const paging = pageOf(req.query)
    // The towns for the filter: of the current mode and category, whatever town or words are chosen.
@@ -116,8 +112,10 @@ export const listEquipment = catchAsync(async (req: Request, res: Response) => {
       const ids = (
          await Equipment.aggregate([
             { $match: filter },
+            // On demand (no price) comes last both ways.
             { $addFields: { fromPrice: FROM_PRICE } },
-            { $sort: { fromPrice: sort === 'price_asc' ? 1 : -1, _id: 1 } },
+            { $addFields: { onDemand: { $cond: [{ $gt: ['$fromPrice', 0] }, 0, 1] } } },
+            { $sort: { onDemand: 1, fromPrice: sort === 'price_asc' ? 1 : -1, _id: 1 } },
             { $skip: paging.skip },
             { $limit: paging.limit },
             { $project: { _id: 1 } },
@@ -127,12 +125,17 @@ export const listEquipment = catchAsync(async (req: Request, res: Response) => {
       return ids.map((id) => found.find((e) => String(e._id) === id)).filter(Boolean)
    }
 
-   const [items, total, cities] = await Promise.all([page(), Equipment.countDocuments(filter), Equipment.distinct('city', townScope)])
+   const [items, total, firstTowns, otherTowns] = await Promise.all([
+      page(),
+      Equipment.countDocuments(filter),
+      Equipment.distinct('city', townScope),
+      Equipment.distinct('otherLocations.city', townScope),
+   ])
    return sendResponse(res, 200, 'Equipment', {
       items: presentEquipmentCards(items as any[]),
       ...pageInfo(total, paging),
       // Towns with published equipment of this mode and category, for the filter.
-      cities: (cities as string[]).filter(Boolean).sort((a, b) => a.localeCompare(b, 'fr')),
+      cities: uniqueNames([...firstTowns, ...otherTowns]).sort((a, b) => a.localeCompare(b, 'fr')),
    })
 })
 

@@ -828,6 +828,7 @@ check('Equipment (2026-12-04): never the owner, the collection address or pin, a
       category: { _id: 'c1', name: { fr: 'Groupes électrogènes' } },
       city: 'Kinshasa',
       pickupAddress: 'LEAKED-ADDRESS',
+      otherLocations: [{ city: 'Likasi', address: 'LEAKED-ADDRESS', geo: { lat: -10, lng: 26 } }],
       geo: { lat: -4.31, lng: 15.29 },
       owner,
       daySellPrice: { CDF: 150_000 },
@@ -843,7 +844,7 @@ check('Equipment (2026-12-04): never the owner, the collection address or pin, a
       soldUnits: 0,
       specs: [{ label: 'Puissance', value: '20 kVA' }],
    })
-   const PRIVATE = ['owner', 'pickupAddress', 'geo', 'dayCostPrice', 'dayPromoCompareAtPrice', 'bookedUnits', 'rentedUnits', 'maintenanceUnits', 'totalUnits', 'createdBy', 'status']
+   const PRIVATE = ['owner', 'pickupAddress', 'otherLocations', 'geo', 'dayCostPrice', 'dayPromoCompareAtPrice', 'bookedUnits', 'rentedUnits', 'maintenanceUnits', 'totalUnits', 'createdBy', 'status']
    for (const [label, out] of [['card', presentEquipmentCards([item])[0]], ['page', presentEquipmentDetail(item)]] as [string, any][]) {
       assertNoFields(`equipment ${label}`, out, [...NEVER_ANYWHERE, ...NEVER_PUBLIC, ...RAW_PROMOTION, ...PRIVATE])
       const json = JSON.stringify(out)

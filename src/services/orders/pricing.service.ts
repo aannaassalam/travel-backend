@@ -6,7 +6,8 @@ import { MenuItem, Restaurant } from '../../model/restaurantModel'
 import { baseAmount, geoPoint, Money, toLocalized } from '../../model/shared.schema'
 import { Parking, SaleVehicle, VEHICLE_AVAILABILITY } from '../../model/vehicleSaleModel'
 import { DutyFreeProduct, DutyFreeShop } from '../../model/dutyFreeModel'
-import { Equipment, equipmentRates } from '../../model/equipmentModel'
+import { Equipment, equipmentPlaceIn, equipmentRates, isPriceOnDemand } from '../../model/equipmentModel'
+import AppError from '../../utils/appError'
 import { vehicleLabel } from '../vehicleSale.service'
 import { currentRates, inAllCurrencies } from '../fx.service'
 import { nightsBetween } from './inventory.service'
@@ -53,6 +54,8 @@ export interface RequestedItem {
    baggage?: Partial<Baggage>
    /** A ride with a driver: the quote request, re-priced here (transfers/quote.service). */
    transfer?: Record<string, unknown>
+   /** Equipment: the town chosen, one of those it is offered in. */
+   city?: string
 }
 
 export interface PricedItem {
@@ -86,7 +89,19 @@ export interface PricedItem {
    /** A bus or flight: NATIONAL or INTERNATIONAL, as the route was sold (an international one needs the visa confirmation). */
    tripScope?: string
    /** Equipment: the mode, and what the order keeps of the item (`order.equipment`); francs. */
-   equipment?: { mode: 'RENTAL' | 'SALE'; rates: { hours: number; sell: number }[]; deposit: number; installationFee: number }
+   equipment?: {
+      mode: 'RENTAL' | 'SALE'
+      rates: { hours: number; sell: number }[]
+      deposit: number
+      installationFee: number
+      /** The town the customer chose, as the office typed it; absent from an app built before towns. */
+      city?: string
+   }
+   /**
+    * Equipment with no price (2026-12-28): booked at 0, priced by the office
+    * afterwards (priceOnDemand.service). The fees it carries, to suggest then.
+    */
+   onDemand?: { installationFee: number; processingFee: number }
 }
 
 /** An item's processing fee and the item it belongs to, so two lines of one item pay it once. */
@@ -118,7 +133,7 @@ const validateDates = (startRaw: string, endRaw: string) => {
 }
 
 /** A franc price times a count, in every currency it converts to. */
-const scaled = (cdf: number, times: number): Record<string, number> => {
+export const scaled = (cdf: number, times: number): Record<string, number> => {
    const out: Record<string, number> = {}
    for (const [c, v] of Object.entries(inAllCurrencies(cdf))) out[c] = (v ?? 0) * times
    return out
@@ -456,13 +471,42 @@ export const priceDutyFreeProduct = async (item: RequestedItem): Promise<PricedI
  * goes on the order as `pickup`. SOLD: the sale price times the quantity (its
  * installation is a line of its own, `priceInstallation`). A promotion is
  * display only.
+ *
+ * In several towns (2026-12-28) the customer says which: a rental is collected
+ * at that town's address. With no price at all it is booked at 0 and marked
+ * `onDemand`, fees included: the office sets every amount at once later.
  */
 export const priceEquipmentItem = async (item: RequestedItem): Promise<PricedItem> => {
    const eq = await Equipment.findOne({ _id: item.listingId, status: 'PUBLISHED' })
    if (!eq) throw new Error('ITEM_UNAVAILABLE')
    const q = item.quantity
    const deposit = baseAmount(eq.deposit) * q
+   const asked = typeof item.city === 'string' ? item.city.trim() : ''
+   const place = asked ? equipmentPlaceIn(eq, asked) : undefined
+   if (asked && !place) {
+      throw new AppError("Cet équipement n'est pas proposé dans cette ville. Choisissez une ville de la liste.", 400, 'CITY_NOT_SERVED')
+   }
+   const pickup = place
+      ? { city: place.city, address: place.address || undefined, geo: geoPoint(place.geo) }
+      : { city: eq.city, address: eq.pickupAddress || undefined, geo: geoPoint(eq.geo) }
    const base = { vertical: VERTICALS.EQUIPMENT, listingId: eq._id, listingLabel: label(eq.name), quantity: q, ...feeOf(eq) }
+   if (isPriceOnDemand(eq)) {
+      const sale = eq.mode === 'SALE'
+      if (!sale && (!item.startDate || !item.endDate)) throw new Error('INVALID_DATES')
+      const rental = sale ? null : parseRental(item.startDate!, item.endDate!)
+      return {
+         ...base,
+         processingFee: 0,
+         ...(rental ? { startDate: rental.start, endDate: rental.end, rentalHours: rental.hours, pickup } : {}),
+         unitSellPrice: 0,
+         unitCostPrice: 0,
+         lineTotal: 0,
+         lineCost: 0,
+         lineTotalByCurrency: scaled(0, q),
+         equipment: { mode: eq.mode, rates: [], deposit, installationFee: 0, city: place?.city },
+         onDemand: { installationFee: sale ? baseAmount(eq.installationFee) : 0, processingFee: baseAmount(eq.processingFee) },
+      }
+   }
    if (eq.mode === 'SALE') {
       const sell = baseAmount(eq.salePrice)
       const cost = baseAmount(eq.saleCostPrice)
@@ -474,7 +518,7 @@ export const priceEquipmentItem = async (item: RequestedItem): Promise<PricedIte
          lineTotal: sell * q,
          lineCost: cost * q,
          lineTotalByCurrency: scaled(sell, q),
-         equipment: { mode: 'SALE', rates: [], deposit, installationFee: baseAmount(eq.installationFee) },
+         equipment: { mode: 'SALE', rates: [], deposit, installationFee: baseAmount(eq.installationFee), city: place?.city },
       }
    }
    if (!item.startDate || !item.endDate) throw new Error('INVALID_DATES')
@@ -498,8 +542,8 @@ export const priceEquipmentItem = async (item: RequestedItem): Promise<PricedIte
       lineTotal: sell * q,
       lineCost: cost * q,
       lineTotalByCurrency: added(...blocks.map((b) => scaled(b.rate.sell, b.count * q))),
-      pickup: { city: eq.city, address: eq.pickupAddress || undefined, geo: geoPoint(eq.geo) },
-      equipment: { mode: 'RENTAL', rates: rates.map(({ hours, sell: s }) => ({ hours, sell: s })), deposit, installationFee: 0 },
+      pickup,
+      equipment: { mode: 'RENTAL', rates: rates.map(({ hours, sell: s }) => ({ hours, sell: s })), deposit, installationFee: 0, city: place?.city },
    }
 }
 

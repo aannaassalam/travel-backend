@@ -177,6 +177,26 @@ const orderEquipmentSchema = new Schema(
 )
 
 /**
+ * Equipment booked with no price (2026-12-28): the office evaluates the work,
+ * then sets the price (services/orders/priceOnDemand.service). PENDING until
+ * `setAt`; nothing can be paid before. Francs. Absent on every other booking.
+ */
+const priceRequestSchema = new Schema(
+   {
+      requestedAt: { type: Date, required: true },
+      setAt: Date,
+      setBy: String,
+      note: String,
+      /** The e-mail typed at checkout, to send the price to. */
+      email: String,
+      /** The equipment's own fees when it was booked, suggested to the office. */
+      suggestedInstallationFee: { type: Number, default: 0 },
+      suggestedProcessingFee: { type: Number, default: 0 },
+   },
+   { _id: false }
+)
+
+/**
  * §6.2 / §9.3: the consent record is what defends a chargeback. It stores the
  * exact text shown, not a pointer that could later be edited — §10 keeps policy
  * versions immutable for the same reason.
@@ -299,6 +319,8 @@ export interface IOrder extends Document {
    installation?: any
    /** Equipment orders; see orderEquipmentSchema. */
    equipment?: any
+   /** Equipment booked without a price; see priceRequestSchema. */
+   priceRequest?: any
    /** An international bus or flight: when the customer confirmed every traveller holds a visa (or needs none). */
    visaConfirmedAt?: Date
    consent?: any
@@ -432,6 +454,7 @@ const orderSchema = new Schema<IOrder>(
       pickup: pickupSchema,
       installation: installationSchema,
       equipment: orderEquipmentSchema,
+      priceRequest: priceRequestSchema,
       visaConfirmedAt: Date,
       consent: consentSchema,
       documents: {

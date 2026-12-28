@@ -15,11 +15,13 @@ import {
    TEMPLATE_VARIABLES,
 } from '../../model/enquiryModel'
 import AuditLog from '../../model/auditLogModel'
+import { Announcement } from '../../model/announcementModel'
 import { Customer } from '../../model/customerModel.admin'
 import { Order } from '../../model/orderModel'
 import SettingsModel, { getSettings, PolicyVersion } from '../../model/settingsModel'
 import { everyLocale, geoPoint, parseGeo, parseLocalized, resolveLocalized, toLocalized } from '../../model/shared.schema'
 import { byWords, customerNameSort, deleteDoc, paginate, sortBy } from '../../services/adminCrud.service'
+import { audienceCounts, waitingItems } from '../../services/announcement.service'
 import { recordAudit } from '../../services/auditLog.service'
 import { money, notify, pushBody, render } from '../../services/notifications/notify.service'
 import { sendSms, smsConfigured } from '../../services/notifications/sms.service'
@@ -592,6 +594,8 @@ const settingsFields: FieldMap<any> = {
    supportPhone: (s) => s.supportPhone,
    /** RCCM, Id. Nat., N° Impôt…, one per line: the top of every contract and invoice. */
    legalInfo: (s) => s.legalInfo ?? '',
+   /** E-mails to customers about newly published items. */
+   announceNewItems: (s) => s.announceNewItems !== false,
    // Public contact block. `updateSettings` writes whatever this map names, so
    // listing it here is what makes it editable as well as readable.
    offices: (s) =>
@@ -794,6 +798,35 @@ export const updateSettings = catchAsync(async (req: Request, res: Response) => 
    })
    return sendResponse(res, 200, 'Settings saved', {
       settings: present(settings, settingsFields),
+   })
+})
+
+/**
+ * GET /announcements?page=&limit= — the e-mails sent about new items, newest
+ * first, with who gets them and what waits for the next one (2026-12-28).
+ * Counts only: no address leaves here.
+ */
+export const listAnnouncements = catchAsync(async (req: Request, res: Response) => {
+   const line = (i: any) => ({ kind: i.kind, label: resolveLocalized(i.label) })
+   const [{ items, ...paging }, audience, waiting] = await Promise.all([
+      paginate<any>(Announcement, {}, req, { sort: { createdAt: -1, _id: -1 } }),
+      audienceCounts(),
+      waitingItems(),
+   ])
+   return sendResponse(res, 200, 'OK', {
+      items: items.map((a: any) => ({
+         id: a._id.toString(),
+         createdAt: a.createdAt,
+         finishedAt: a.finishedAt ?? undefined,
+         status: a.status,
+         items: (a.items ?? []).map(line),
+         recipients: a.recipients ?? 0,
+         sent: a.sent ?? 0,
+         failed: a.failed ?? 0,
+      })),
+      ...paging,
+      audience,
+      waiting: waiting.map(line),
    })
 })
 

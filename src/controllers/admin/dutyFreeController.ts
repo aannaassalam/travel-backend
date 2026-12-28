@@ -197,15 +197,30 @@ export const listShops = catchAsync(async (req: Request, res: Response) => {
    const filter: Record<string, any> = listStatusFilter(status)
    if (city) filter.city = String(city)
    const and: Record<string, unknown>[] = []
+   // The dashboard's gifts waiting to be published: they are listed inside their shop.
+   if (req.query.inactiveProducts === 'true') {
+      and.push({ _id: { $in: await DutyFreeProduct.distinct('shop', { status: LISTING_STATUS.INACTIVE }) } })
+   }
    const rx = searchRx(req.query.q)
    if (rx) and.push({ $or: [...LOCALES.map((l) => ({ [`name.${l}`]: rx })), { city: rx }, { slug: rx }] })
    if (and.length) filter.$and = and
    const { items, ...paging } = await paginate<IDutyFreeShop>(DutyFreeShop, filter, req, {
       ...sortBy(req.query.sort, { name: 'name.fr', city: 'city', status: 'status', updated: 'updatedAt' }),
    })
-   const counts = await productCounts(items.map((s) => s._id))
+   const [counts, inactive] = await Promise.all([
+      productCounts(items.map((s) => s._id)),
+      DutyFreeProduct.aggregate([
+         { $match: { shop: { $in: items.map((s) => s._id) }, status: LISTING_STATUS.INACTIVE } },
+         { $group: { _id: '$shop', n: { $sum: 1 } } },
+      ]),
+   ])
+   const waiting = new Map(inactive.map((r: any) => [String(r._id), r.n as number]))
    return sendResponse(res, 200, 'OK', {
-      items: items.map((s) => ({ ...presentDutyFreeShop(s), productCount: counts.get(String(s._id)) ?? 0 })),
+      items: items.map((s) => ({
+         ...presentDutyFreeShop(s),
+         productCount: counts.get(String(s._id)) ?? 0,
+         inactiveProductCount: waiting.get(String(s._id)) ?? 0,
+      })),
       ...paging,
    })
 })

@@ -57,6 +57,8 @@ export interface ISettings extends Document {
    supportPhone: string
    /** RCCM, Id. Nat., N° Impôt…, one per line: printed at the top of contracts and invoices. */
    legalInfo: string
+   /** E-mail customers who gave an address about newly published items (2026-12-28; services/announcement.service). */
+   announceNewItems: boolean
    /**
     * Public contact details, shown in the footer, on /contact and in the
     * homepage JSON-LD. They lived in three hardcoded places in the frontend,
@@ -111,6 +113,7 @@ const settingsSchema = new Schema<ISettings>(
       supportEmail: { type: String, default: '' },
       supportPhone: { type: String, default: '' },
       legalInfo: { type: String, default: '', trim: true, maxlength: 600 },
+      announceNewItems: { type: Boolean, default: true },
       offices: { type: [officeSchema], default: [] },
       enabledLocales: { type: [String], default: ['fr', 'en'] },
       defaultLocale: { type: String, enum: LOCALES, default: DEFAULT_LOCALE },

@@ -1,5 +1,6 @@
-import { availableOf, EQUIPMENT_RATES } from '../../model/equipmentModel'
+import { availableOf, EQUIPMENT_RATES, isPriceOnDemand } from '../../model/equipmentModel'
 import { everyLocale, geoPoint } from '../../model/shared.schema'
+import { contractBodies } from '../../services/contract.service'
 import { FieldMap, present } from '../../utils/present'
 
 /**
@@ -66,6 +67,9 @@ const equipmentFields: FieldMap<any> = {
    city: (e) => e.city ?? '',
    pickupAddress: (e) => e.pickupAddress ?? '',
    geo: (e) => geoPoint(e.geo) ?? null,
+   otherLocations: (e) =>
+      (e.otherLocations ?? []).map((l: any) => ({ city: l.city, address: l.address ?? '', geo: geoPoint(l.geo) ?? null })),
+   priceOnDemand: (e) => isPriceOnDemand(e),
    status: (e) => e.status,
    createdAt: (e) => iso(e.createdAt),
    updatedAt: (e) => iso(e.updatedAt),
@@ -94,6 +98,7 @@ export const presentAdminContract = (c: any) =>
            kind: c.kind,
            language: c.language,
            body: c.body,
+           bodies: contractBodies(c),
            templateVersion: c.templateVersion,
            status: c.status,
            client: c.client
@@ -102,12 +107,13 @@ export const presentAdminContract = (c: any) =>
                    signature: c.client.signature,
                    signedAt: iso(c.client.signedAt),
                    via: c.client.via,
+                   language: c.client.language ?? c.language,
                    ip: c.client.ip,
                    userAgent: c.client.userAgent,
                 }
               : undefined,
            agency: c.agency
-              ? { name: c.agency.name, signature: c.agency.signature, signedAt: iso(c.agency.signedAt), adminEmail: c.agency.adminEmail }
+              ? { name: c.agency.name, signature: c.agency.signature, signedAt: iso(c.agency.signedAt), adminEmail: c.agency.adminEmail, language: c.agency.language ?? c.language }
               : undefined,
            voidReason: c.voidReason || undefined,
            voidedAt: iso(c.voidedAt),

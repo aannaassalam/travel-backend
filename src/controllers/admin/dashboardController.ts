@@ -14,14 +14,20 @@ import { Listing } from '../../model/listingModel'
 import { Customer } from '../../model/customerModel.admin'
 import { Order } from '../../model/orderModel'
 import { Restaurant } from '../../model/restaurantModel'
-import { DutyFreeShop } from '../../model/dutyFreeModel'
+import { Driver } from '../../model/driverModel'
+import { DutyFreeProduct, DutyFreeShop } from '../../model/dutyFreeModel'
+import { Equipment } from '../../model/equipmentModel'
+import { Review, REVIEW_STATUS } from '../../model/reviewModel'
+import { Vehicle } from '../../model/vehicleModel'
+import { SaleVehicle } from '../../model/vehicleSaleModel'
 import { getSettings } from '../../model/settingsModel'
 import { VisaApplication } from '../../model/visaModel'
 import { EquipmentIssue } from '../../model/equipmentIssueModel'
-import { JobPosting, Recruiter } from '../../model/jobModel'
+import { CandidateProfile, JobApplication, JobPosting, Recruiter } from '../../model/jobModel'
 import { visaToReviewFilter } from '../../services/visa.service'
-import { pendingCompletionFilter, pendingDocumentFilter } from '../../services/orders/orderStage'
+import { pendingCompletionFilter, pendingDocumentFilter, pendingPriceFilter, PRICED } from '../../services/orders/orderStage'
 import { currentRates } from '../../services/fx.service'
+import { priceStatusOf } from '../../services/orders/priceOnDemand.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { lineCost, orderCost } from '../../utils/orderMath'
@@ -45,6 +51,8 @@ const DEFAULT_RANGE_DAYS = 30
  */
 const MAX_RANGE_DAYS = 366
 const UNPAID_CASH = {
+   // (equipment waiting for its price owes nothing yet)
+   ...PRICED,
    paymentMethod: PAYMENT_METHOD.CASH,
    paymentStatus: { $in: [PAYMENT_STATUS.UNPAID, PAYMENT_STATUS.PENDING] },
    status: { $ne: ORDER_STATUS.CANCELLED },
@@ -61,6 +69,45 @@ const statusCounts = async (Model: any) => {
    ])
    return Object.fromEntries(rows.map((r) => [r._id, r.n])) as Record<string, number>
 }
+
+/** Records on the site and waiting to be put there. Sold-out ones still show; archived and expired ones are counted nowhere. */
+const shelf = async (kind: string, Model: any, match: Record<string, unknown> = {}, shown: Record<string, unknown> = {}) => {
+   const [published, inactive] = await Promise.all([
+      Model.countDocuments({ ...match, ...shown, status: { $in: [LISTING_STATUS.PUBLISHED, LISTING_STATUS.SOLD_OUT] } }),
+      Model.countDocuments({ ...match, status: LISTING_STATUS.INACTIVE }),
+   ])
+   return { kind, published, inactive }
+}
+const activeOrNot = async (kind: string, Model: any) => {
+   const [published, inactive] = await Promise.all([
+      Model.countDocuments({ isActive: { $ne: false } }),
+      Model.countDocuments({ isActive: false }),
+   ])
+   return { kind, published, inactive }
+}
+
+/** The inventory table (the client, 2026-12-28), in their order: how many of each are on the site, how many are not. */
+const inventoryByKind = () =>
+   Promise.all([
+      shelf('HOTEL', Hotel),
+      shelf('ACTIVITY', Listing, { vertical: VERTICALS.ACTIVITY }),
+      shelf('FLIGHT', Listing, { vertical: VERTICALS.FLIGHT }),
+      shelf('BUS', Listing, { vertical: VERTICALS.BUS }),
+      activeOrNot('TAXI', Vehicle),
+      activeOrNot('DRIVER', Driver),
+      shelf('CAR', Listing, { vertical: VERTICALS.CAR }),
+      shelf('GIFT', DutyFreeProduct),
+      shelf('RESTAURANT', Restaurant),
+      // A sold one is no longer on the site.
+      shelf('VEHICLE_SALE', SaleVehicle, {}, { availability: { $ne: 'SOLD' } }),
+      shelf('PROPERTY', Listing, { vertical: VERTICALS.PROPERTY }),
+      shelf('EQUIPMENT_RENTAL', Equipment, { mode: 'RENTAL' }),
+      shelf('EQUIPMENT_SALE', Equipment, { mode: 'SALE' }),
+      Promise.all([
+         JobPosting.countDocuments({ status: 'OPEN' }),
+         JobPosting.countDocuments({ status: 'PENDING_APPROVAL' }),
+      ]).then(([published, inactive]) => ({ kind: 'JOB', published, inactive })),
+   ])
 
 export const getDashboard = catchAsync(
    async (req: Request, res: Response, next: NextFunction) => {
@@ -263,7 +310,15 @@ export const getDashboard = catchAsync(
             recruitersToApprove: await Recruiter.countDocuments({ status: 'PENDING' }),
             // Equipment: problems customers reported that are not settled yet (open or in progress).
             equipmentIssuesOpen: await EquipmentIssue.countDocuments({ status: { $in: ['OPEN', 'IN_PROGRESS'] } }),
+            // 2026-12-28: equipment booked without a price, reviews to moderate, applications not looked at yet…
+            pricesToSet: await Order.countDocuments(pendingPriceFilter()),
+            reviewsToApprove: await Review.countDocuments({ status: REVIEW_STATUS.PENDING }),
+            candidateApplications: await JobApplication.countDocuments({ stage: 'APPLIED' }),
+            // …and how many customers and candidates are recorded: figures, not alarms.
+            customersTotal: await Customer.countDocuments({ deletedAt: null }),
+            candidatesTotal: await CandidateProfile.countDocuments({}),
          },
+         inventoryByKind: await inventoryByKind(),
          inventory: {
             published: countStatus(LISTING_STATUS.PUBLISHED),
             inactive: countStatus(LISTING_STATUS.INACTIVE),
@@ -276,7 +331,7 @@ export const getDashboard = catchAsync(
          const recent = await Order.find({})
             .sort({ _id: -1 })
             .limit(8)
-            .select('reference customer items total currency baseCurrency chargedTotal chargedCurrency paymentStatus paymentMethod status createdAt')
+            .select('reference customer items total currency baseCurrency chargedTotal chargedCurrency paymentStatus paymentMethod status priceRequest createdAt')
             .populate('customer', 'firstName lastName')
             .lean()
          body.recentOrders = recent.map((o: any) => ({
@@ -295,6 +350,7 @@ export const getDashboard = catchAsync(
             paymentStatus: o.paymentStatus,
             paymentMethod: o.paymentMethod,
             status: o.status,
+            priceStatus: priceStatusOf(o),
             createdAt: o.createdAt,
          }))
       }

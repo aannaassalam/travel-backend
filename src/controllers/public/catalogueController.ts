@@ -25,6 +25,7 @@ import { timesOn, weekdayOf } from '../../services/orders/schedule.service'
 import { cardPricesFor, promotedDish } from '../../services/restaurantCards.service'
 import { uniqueNames, vehicleCities } from '../../services/vehicleSale.service'
 import { nearFirst, wholeName } from '../../services/similar.service'
+import { otherPromotions } from '../../services/homePromotions.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
 import { sendResponse } from '../../utils/response'
@@ -638,7 +639,7 @@ export const getHomeFeed = catchAsync(async (_req: Request, res: Response) => {
       VERTICALS.ACTIVITY,
    ].filter((v) => v !== VERTICALS.HOTEL)
 
-   const [dealsByVertical, properties, hotels, promotions, promoHotelIds, promoRestaurantIds] = await Promise.all([
+   const [dealsByVertical, properties, hotels, promotions, promoHotelIds, promoRestaurantIds, others] = await Promise.all([
       Promise.all(
          SELLABLE.map((vertical) =>
             Listing.find({
@@ -686,6 +687,8 @@ export const getHomeFeed = catchAsync(async (_req: Request, res: Response) => {
       // promotion: the website's Promotions rail, in this one call.
       RoomType.distinct('hotel', { status: LISTING_STATUS.PUBLISHED, $and: livePromotionClauses() }),
       MenuItem.distinct('restaurant', promotedDish()),
+      // Equipment, cars for sale and gifts on promotion too (2026-12-28).
+      otherPromotions(),
    ])
 
    // One more round, all at once: the rooms of both hotel rails, the promoted
@@ -726,6 +729,7 @@ export const getHomeFeed = catchAsync(async (_req: Request, res: Response) => {
       promotions: presentListings(promotions as any),
       promoHotels: presentHotels(promoHotels),
       promoRestaurants: presentRestaurants(promoRestaurants as any),
+      ...others,
    })
 })
 

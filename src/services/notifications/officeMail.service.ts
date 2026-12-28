@@ -29,6 +29,9 @@ const SUBJECT: Record<BookingStage, (ref: string) => string> = {
    ISSUE: (ref) => `Problem reported ${ref}`,
 }
 
+/** Equipment booked without a price, which the office still has to set (2026-12-28). */
+const awaitsPrice = (order: any) => Boolean(order.priceRequest && !order.priceRequest.setAt)
+
 /** The newest timeline entry of this kind: what the e-mail is about. */
 const lastDetail = (order: any, event: string) =>
    (order.timeline ?? []).filter((t: any) => t.event === event).pop()?.detail ?? ''
@@ -38,7 +41,9 @@ const OPENING: Record<BookingStage, (order: any, ride?: unknown) => string> = {
    NEW: (order, ride) =>
       ride
          ? 'A new booking was made, to be paid to the driver in cash.'
-         : `A new booking was made, to be paid in cash at the office by ${day(order.cashDeadline)}.`,
+         : awaitsPrice(order)
+           ? 'A customer booked equipment that has no price. Assess the work, then set the price on the booking in the admin: the customer pays after that.'
+           : `A new booking was made, to be paid in cash at the office by ${day(order.cashDeadline)}.`,
    NEW_PAID: () => 'A new booking was made and paid online.',
    PAID: () => 'The payment was recorded and the booking is confirmed.',
    // The batch just attached, as the timeline records it ("ETICKET v1, VOUCHER v1").
@@ -81,6 +86,9 @@ export const officeMail = (stage: BookingStage, order: any, customer: any, ride?
       items.length === 2 && items.every((i) => ['BUS', 'FLIGHT'].includes(i.vertical)) && items[1].startDate
          ? items[1]
          : undefined
+   // Equipment: its installation line repeats the quantity, and who books is a client, not a traveller.
+   const equipment = first?.vertical === 'EQUIPMENT'
+   const place = order.installation ?? order.pickup
    const rows: [string, string][] = [
       ['Reference', order.reference],
       [
@@ -100,15 +108,16 @@ export const officeMail = (stage: BookingStage, order: any, customer: any, ride?
          ? [['Delivery', [resolveLocalized(order.delivery.zoneName, 'en'), order.delivery.address].filter(Boolean).join(' · ')] as [string, string]]
          : []),
       [
-         'Quantity / travellers',
-         [back ? first.quantity : items.reduce((n, i) => n + (i.quantity ?? 0), 0), people && `${people} traveller${people > 1 ? 's' : ''}`]
+         equipment ? 'Quantity' : 'Quantity / travellers',
+         [back || equipment ? first.quantity : items.reduce((n, i) => n + (i.quantity ?? 0), 0), !equipment && people && `${people} traveller${people > 1 ? 's' : ''}`]
             .filter(Boolean)
             .join(' · '),
       ],
+      ...(equipment && place?.city ? [['Town', [place.city, order.installation?.address].filter(Boolean).join(' · ')] as [string, string]] : []),
       ['Customer name', [customer?.firstName, customer?.lastName].filter(Boolean).join(' ')],
       ['Phone', customer?.phone ?? ''],
       ...(customer?.email ? [['E-mail', customer.email] as [string, string]] : []),
-      ['Amount', money(order.chargedTotal, order.chargedCurrency)],
+      ['Amount', awaitsPrice(order) ? 'To be set by the office' : money(order.chargedTotal, order.chargedCurrency)],
       ['Payment', `${order.paymentMethod} · ${order.paymentStatus}`],
       ['Status', order.status],
    ]

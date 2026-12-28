@@ -1,5 +1,6 @@
-import { availableOf, EQUIPMENT_RATES } from '../../model/equipmentModel'
+import { availableOf, EQUIPMENT_RATES, equipmentCities, isPriceOnDemand } from '../../model/equipmentModel'
 import { baseAmount, publicFee, toLocalized } from '../../model/shared.schema'
+import { contractBodies } from '../../services/contract.service'
 import { inAllCurrencies } from '../../services/fx.service'
 import { FieldMap, present, presentList } from '../../utils/present'
 import { promotionOf } from './catalogue.dto'
@@ -43,6 +44,10 @@ const cardFields: FieldMap<any> = {
    mode: (e) => e.mode,
    /** The town; the address comes with the paid booking. */
    city: (e) => e.city || undefined,
+   /** Every town it can be had in, `city` first (2026-12-28); the customer picks one when booking. */
+   cities: (e) => equipmentCities(e),
+   /** No price typed: "Price on demand", set by the office after the booking. */
+   priceOnDemand: (e) => isPriceOnDemand(e) || undefined,
    images: (e) => e.images ?? [],
    /** Units that can be booked now; 0 is still listed, as unavailable. */
    available: (e) => availableOf(e),
@@ -81,10 +86,12 @@ export const presentPublicContract = (c: any) =>
            kind: c.kind,
            language: c.language,
            body: c.body,
+           /** French for a reader in French, English for everyone else; one may be missing. */
+           bodies: contractBodies(c),
            status: c.status,
            createdAt: iso(c.createdAt),
-           client: c.client ? { name: c.client.name, signature: c.client.signature, signedAt: iso(c.client.signedAt), via: c.client.via } : undefined,
-           agency: c.agency ? { name: c.agency.name, signature: c.agency.signature, signedAt: iso(c.agency.signedAt) } : undefined,
+           client: c.client ? { name: c.client.name, signature: c.client.signature, signedAt: iso(c.client.signedAt), via: c.client.via, language: c.client.language ?? c.language } : undefined,
+           agency: c.agency ? { name: c.agency.name, signature: c.agency.signature, signedAt: iso(c.agency.signedAt), language: c.agency.language ?? c.language } : undefined,
            voidReason: c.voidReason || undefined,
            orderCancelledAt: iso(c.orderCancelledAt),
         }

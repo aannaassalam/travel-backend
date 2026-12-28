@@ -48,6 +48,7 @@ import {
    resetPassword,
    updateMe,
    verifyOtp,
+   newsSubscription,
 } from '../../controllers/public/customerAuthController'
 import { protectCustomer } from '../../middleware/customerAuth'
 
@@ -76,6 +77,15 @@ const enquiryLimiter = rateLimit({
    message: { message: 'Too many requests, please try again later' },
 })
 
+/** Its own, and wide: many customers share one mobile address, and mail services open these links for theirs. */
+const unsubscribeLimiter = rateLimit({
+   max: 300,
+   windowMs: 15 * 60 * 1000,
+   standardHeaders: true,
+   legacyHeaders: false,
+   message: { message: 'Too many requests, please try again later' },
+})
+
 /**
  * §8: catalogue reads are public and cacheable at the edge. Authenticated
  * routes elsewhere set `private, no-store` — these deliberately do not, because
@@ -95,6 +105,10 @@ const priced: express.RequestHandler = (_req, res, next) => {
    res.set('Cache-Control', 'public, max-age=0, s-maxage=30, stale-while-revalidate=30')
    next()
 }
+
+// The link under the e-mails about new items: its token is the whole right it needs.
+router.get('/unsubscribe/:token', unsubscribeLimiter, newsSubscription)
+router.post('/unsubscribe/:token', unsubscribeLimiter, newsSubscription)
 
 router.get('/catalogue/home', priced, getHomeFeed)
 router.get('/catalogue/facets', cacheable(900), getFacets)

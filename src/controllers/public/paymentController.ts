@@ -30,6 +30,7 @@ import {
 } from '../../services/payments/maxicash.service'
 import { NOTIFICATION_EVENTS } from '../../model/enquiryModel'
 import { notifyOrder } from '../../services/notifications/notify.service'
+import { assertPriced } from '../../services/orders/priceOnDemand.service'
 import { cashDeadlineFor } from '../../services/orders/pricing.service'
 import AppError from '../../utils/appError'
 import catchAsync from '../../utils/catchAsync'
@@ -94,6 +95,8 @@ export const startPayment = catchAsync(
       if (order.status === ORDER_STATUS.CANCELLED) {
          return next(new AppError('This order was cancelled', 409, 'ORDER_CANCELLED'))
       }
+
+      assertPriced(order)
 
       const rail = String(req.body?.rail ?? '').toUpperCase() as PaymentRail
 

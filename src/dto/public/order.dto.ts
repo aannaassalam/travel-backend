@@ -1,6 +1,7 @@
 import { BASE_CURRENCY } from '../../constants/domain.constants'
 import { textOut } from '../../utils/clientContent'
 import { paymentAwaited } from '../../services/payments/maxicash.service'
+import { priceStatusOf } from '../../services/orders/priceOnDemand.service'
 import { FieldMap, present } from '../../utils/present'
 import { presentPublicRide } from './transfer.dto'
 
@@ -155,6 +156,8 @@ const consentFields: FieldMap<any> = {
  */
 const CUSTOMER_EVENTS = new Set([
    'ORDER_CREATED',
+   'PRICE_REQUESTED',
+   'PRICE_SET',
    'PAYMENT_STARTED',
    'PAYMENT_RECEIVED',
    'PAYMENT_FAILED',
@@ -219,11 +222,14 @@ export const presentOrder = (o: any, ride?: any) => {
       chargedTotal: o.chargedTotal ?? 0,
       fxRate: o.fxRate ?? 1,
       paymentMethod: o.paymentMethod,
+      // Equipment booked without a price: PENDING until the office sets it (total 0 meanwhile), then SET.
+      priceStatus: priceStatusOf(o),
       // A payment may already have been made and is not confirmed yet: the
       // screens say "being confirmed" and do not offer to pay again. Nothing
       // else of the provider's side of an order is a client's to read.
       paymentAwaited: paymentAwaited(o) ? true : undefined,
-      cashDeadline: o.cashDeadline?.toISOString?.(),
+      // (none once cancelled: the screens would still say "pay before…")
+      cashDeadline: o.status === 'CANCELLED' ? undefined : o.cashDeadline?.toISOString?.(),
       // The number the customer quotes when paying cash at the office. It is
       // the order reference, which they already hold — not a new secret.
       cashReference: o.paymentMethod === 'CASH' ? o.reference : undefined,

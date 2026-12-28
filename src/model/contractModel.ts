@@ -54,6 +54,13 @@ export interface IContract extends Document {
    language: 'fr' | 'en'
    /** The rendered text, frozen. */
    body: string
+   /**
+    * The same contract in French and in English (the client, 2026-12-28): who
+    * reads the site in French sees the French one, everyone else the English.
+    * `body` is one of the two. English is missing when the office's own wording
+    * has none.
+    */
+   bodies?: { fr?: string; en?: string }
    /** 0 = the default wording in code. */
    templateVersion: number
    status: ContractStatus
@@ -66,8 +73,10 @@ export interface IContract extends Document {
       ip?: string
       userAgent?: string
       via: 'CUSTOMER' | 'OFFICE'
+      /** The version on screen when they signed. */
+      language?: 'fr' | 'en'
    }
-   agency?: { name: string; signature: string; signedAt: Date; adminEmail?: string }
+   agency?: { name: string; signature: string; signedAt: Date; adminEmail?: string; language?: 'fr' | 'en' }
    voidReason?: string
    voidedAt?: Date
    /** A SIGNED contract whose order was cancelled afterwards stays as it is, marked. */
@@ -83,6 +92,7 @@ const contractSchema = new Schema<IContract>(
       number: { type: String, required: true, unique: true },
       language: { type: String, enum: ['fr', 'en'], default: 'fr' },
       body: { type: String, required: true },
+      bodies: { fr: String, en: String },
       templateVersion: { type: Number, default: 0 },
       status: {
          type: String,
@@ -99,10 +109,14 @@ const contractSchema = new Schema<IContract>(
             ip: String,
             userAgent: String,
             via: { type: String, enum: ['CUSTOMER', 'OFFICE'] },
+            language: { type: String, enum: ['fr', 'en'] },
          },
          { _id: false }
       ),
-      agency: new Schema({ name: String, signature: String, signedAt: Date, adminEmail: String }, { _id: false }),
+      agency: new Schema(
+         { name: String, signature: String, signedAt: Date, adminEmail: String, language: { type: String, enum: ['fr', 'en'] } },
+         { _id: false }
+      ),
       voidReason: String,
       voidedAt: Date,
       orderCancelledAt: Date,

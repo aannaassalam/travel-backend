@@ -4,7 +4,7 @@ import { Invoice, InvoiceCounter } from '../model/invoiceModel'
 import { Listing } from '../model/listingModel'
 import { getSettings } from '../model/settingsModel'
 import AppError from '../utils/appError'
-import { equipmentLineOf } from './equipment.service'
+import { clientNameOf, equipmentLineOf } from './equipment.service'
 import { convert } from './fx.service'
 import { carRates, planBlocks } from './orders/rental.service'
 import { parseDay, parseWallClock } from './visa.service'
@@ -86,8 +86,10 @@ export const issueInvoice = async (order: any, input: { from?: unknown; to?: unk
 
    let lines: Line[]
    let period: { from: Date; to: Date } | undefined
-   if (eqLine && order.equipment?.mode === 'SALE') {
-      if (issued.length) throw new AppError('This sale already has an invoice; void it to issue another', 409, 'INVOICE_EXISTS')
+   // Sold, or priced by the office as a whole (2026-12-28): one invoice for the agreed lines, no rate to cut a period with.
+   if (eqLine && (order.equipment?.mode === 'SALE' || order.priceRequest)) {
+      if (issued.length) throw new AppError('This booking already has its invoice; void it to issue another', 409, 'INVOICE_EXISTS')
+      if (eqLine.startDate && eqLine.endDate) period = { from: new Date(eqLine.startDate), to: new Date(eqLine.endDate) }
       lines = order.items
          .filter((i: any) => i.vertical === VERTICALS.EQUIPMENT)
          .map((i: any) => {
@@ -125,7 +127,7 @@ export const issueInvoice = async (order: any, input: { from?: unknown; to?: unk
       orderReference: order.reference,
       agency: { name: settings.companyName || 'Flexi Agency', address: [office?.streetAddress, office?.city].filter(Boolean).join(', ') },
       client: {
-         name: [(customer as any)?.firstName, (customer as any)?.lastName].filter(Boolean).join(' '),
+         name: clientNameOf(order, customer),
          phone: (customer as any)?.phone ?? '',
       },
       period,

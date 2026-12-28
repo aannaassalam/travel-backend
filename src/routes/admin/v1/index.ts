@@ -216,6 +216,7 @@ router.get('/orders/queue-counts', requirePermission('orders:read'), orders.queu
 router.get('/orders/:id', requirePermission('orders:read'), orders.getOrder)
 router.post('/orders/:id/transition', requirePermission('orders:write'), orders.transitionOrder)
 router.post('/orders/:id/cash-received', requirePermission('orders:write'), orders.markCashReceived)
+router.post('/orders/:id/price', requirePermission('orders:write'), orders.setPrice)
 router.post('/orders/:id/documents-delivered', requirePermission('orders:write'), orders.markDocumentsDelivered)
 router.post('/orders/:id/notes', requirePermission('orders:write'), orders.addInternalNote)
 // The file rides with the request. Permission first, so nobody without
@@ -325,6 +326,8 @@ router.post('/notifications/test', requirePermission('notifications:write'), ops
 
 // --- Settings (§12) ---------------------------------------------------------
 router.get('/settings', requirePermission('settings:read'), ops.getSettingsHandler)
+// E-mails about new items: what went out, to how many, and what waits.
+router.get('/announcements', requirePermission('settings:read'), boundPagination, ops.listAnnouncements)
 // §1.3: settings changes require step-up re-authentication.
 router.patch('/settings', requirePermission('settings:write'), requireStepUp, ops.updateSettings)
 
