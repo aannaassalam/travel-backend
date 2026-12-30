@@ -199,7 +199,7 @@ export const listShops = catchAsync(async (req: Request, res: Response) => {
    const and: Record<string, unknown>[] = []
    // The dashboard's gifts waiting to be published: they are listed inside their shop.
    if (req.query.inactiveProducts === 'true') {
-      and.push({ _id: { $in: await DutyFreeProduct.distinct('shop', { status: LISTING_STATUS.INACTIVE }) } })
+      and.push({ _id: { $in: await DutyFreeProduct.distinct('shop', { ...listStatusFilter(LISTING_STATUS.INACTIVE) }) } })
    }
    const rx = searchRx(req.query.q)
    if (rx) and.push({ $or: [...LOCALES.map((l) => ({ [`name.${l}`]: rx })), { city: rx }, { slug: rx }] })
@@ -210,7 +210,7 @@ export const listShops = catchAsync(async (req: Request, res: Response) => {
    const [counts, inactive] = await Promise.all([
       productCounts(items.map((s) => s._id)),
       DutyFreeProduct.aggregate([
-         { $match: { shop: { $in: items.map((s) => s._id) }, status: LISTING_STATUS.INACTIVE } },
+         { $match: { shop: { $in: items.map((s) => s._id) }, ...listStatusFilter(LISTING_STATUS.INACTIVE) } },
          { $group: { _id: '$shop', n: { $sum: 1 } } },
       ]),
    ])

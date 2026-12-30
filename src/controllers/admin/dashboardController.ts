@@ -26,6 +26,7 @@ import { EquipmentIssue } from '../../model/equipmentIssueModel'
 import { CandidateProfile, JobApplication, JobPosting, Recruiter } from '../../model/jobModel'
 import { visaToReviewFilter } from '../../services/visa.service'
 import { pendingCompletionFilter, pendingDocumentFilter, pendingPriceFilter, PRICED } from '../../services/orders/orderStage'
+import { listStatusFilter } from '../../services/adminCrud.service'
 import { currentRates } from '../../services/fx.service'
 import { priceStatusOf } from '../../services/orders/priceOnDemand.service'
 import AppError from '../../utils/appError'
@@ -70,11 +71,15 @@ const statusCounts = async (Model: any) => {
    return Object.fromEntries(rows.map((r) => [r._id, r.n])) as Record<string, number>
 }
 
-/** Records on the site and waiting to be put there. Sold-out ones still show; archived and expired ones are counted nowhere. */
+/**
+ * Records on the site, and those that are not, counted exactly as the lists the
+ * figures open: a record archived long ago is inactive there (`listStatusFilter`),
+ * so 14 here beside 15 in the list was one too few (2026-12-30).
+ */
 const shelf = async (kind: string, Model: any, match: Record<string, unknown> = {}, shown: Record<string, unknown> = {}) => {
    const [published, inactive] = await Promise.all([
       Model.countDocuments({ ...match, ...shown, status: { $in: [LISTING_STATUS.PUBLISHED, LISTING_STATUS.SOLD_OUT] } }),
-      Model.countDocuments({ ...match, status: LISTING_STATUS.INACTIVE }),
+      Model.countDocuments({ ...match, ...listStatusFilter(LISTING_STATUS.INACTIVE) }),
    ])
    return { kind, published, inactive }
 }

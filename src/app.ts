@@ -178,8 +178,25 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // 3) Routes
 // Per-language texts only for clients that ask (?i18n=1): app builds from before render them as strings.
 app.use('/api/v1', clientContent)
+/**
+ * Reading the catalogue has an allowance of its own, ten times wider
+ * (2026-12-30). An address is not a person: a mobile network puts many
+ * customers behind one, and the website's server reads for all its visitors
+ * from one. At 300, a site build was refused halfway and customers would be
+ * too. Anything that writes keeps the narrow one, as do the routes with limits
+ * of their own (sign-in codes, searches, enquiries).
+ */
+const reads = (req: Request) => req.method === 'GET' || req.method === 'HEAD'
 app.use(
    '/api/v1',
+   rateLimit({
+      max: 3000,
+      windowMs: 15 * 60 * 1000,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { message: 'Too many requests, please try again later' },
+      skip: (req) => !reads(req),
+   }),
    rateLimit({
       max: 300,
       windowMs: 15 * 60 * 1000,
@@ -189,7 +206,7 @@ app.use(
       // The transfer map picker names the pin each time the map rests: it has
       // its own limit (transferRouter), and exploring the map must not spend
       // the allowance a sign-in code or a checkout from the same address needs.
-      skip: (req) => req.path === '/transfers/places/reverse',
+      skip: (req) => reads(req) || req.path === '/transfers/places/reverse',
    }),
    v1Routes
 )

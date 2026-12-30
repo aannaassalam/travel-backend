@@ -600,9 +600,22 @@ export const listCandidates = catchAsync(async (req: Request, res: Response) => 
    const linked = posting
       ? new Set((await JobApplication.find({ posting: posting._id, candidate: { $in: items.map((c) => c._id) } }).select('candidate')).map((a) => String(a.candidate)))
       : null
+   // The job offers each applied to, newest first (2026-12-30); at the stage asked for, when one is.
+   const applied = await JobApplication.find({ candidate: { $in: items.map((c) => c._id) }, ...(stages ? { stage: { $in: stages } } : {}) })
+      .sort({ _id: -1 })
+      .select('candidate posting stage')
+      .populate('posting', 'reference title companyName')
+      .lean()
+   const offers = new Map<string, unknown[]>()
+   for (const a of applied as any[]) {
+      if (!a.posting) continue
+      const of = offers.get(String(a.candidate)) ?? []
+      of.push({ id: String(a.posting._id), reference: a.posting.reference, title: a.posting.title, companyName: a.posting.companyName || undefined, stage: a.stage })
+      offers.set(String(a.candidate), of)
+   }
    return sendResponse(res, 200, 'OK', {
       items: items.map((c) => {
-         if (!posting) return presentCandidateRow(c)
+         if (!posting) return presentCandidateRow(c, { appliedTo: offers.get(String(c._id)) ?? [] })
          const entry = (c.blacklist ?? []).find((b: any) => String(b.company) === String(posting.company))
          return presentCandidateRow(c, {
             blacklistedByThisCompany: Boolean(entry),

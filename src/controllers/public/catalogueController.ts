@@ -657,11 +657,11 @@ export const getHomeFeed = catchAsync(async (_req: Request, res: Response) => {
       ),
       Listing.find({ status: LISTING_STATUS.PUBLISHED, vertical: VERTICALS.PROPERTY })
          .sort({ createdAt: -1 })
-         .limit(4)
+         .limit(5)
          .lean({ virtuals: false }),
       Hotel.find({ status: LISTING_STATUS.PUBLISHED })
          .sort({ 'reviewStats.rating': -1 })
-         .limit(4)
+         .limit(5)
          .lean({ virtuals: false }),
       // Offers with any price on a running promotion, the biggest discount
       // first, then the oldest. Like the deals: some stock left, unless it is
